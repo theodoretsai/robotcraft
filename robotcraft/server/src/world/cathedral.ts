@@ -596,14 +596,18 @@ function buildFloors(bp: Blueprint): void {
 // ---------------------------------------------------------------------------
 
 function buildNaveWalls(bp: Blueprint): void {
-  // ---- Aisle outer walls ----------------------------------------------------
+  // ---- Aisle outer walls (interrupted by the transept at z 76..89) ---------
+  const outerWallSegments: Array<[number, number]> = [
+    [NAVE_Z0, NAVE_Z1],
+    [CHOIR_Z0, APSE_CZ],
+  ];
   for (const [xa, xb] of [OUTER_N_X, OUTER_S_X]) {
-    bp.box(xa, xb, NAVE_Z0, APSE_CZ, 0, L_AISLE_WALL_TOP - 1, STONE_BRICK);
-    bp.box(xa, xb, NAVE_Z0, APSE_CZ, L_AISLE_WALL_TOP, L_AISLE_WALL_TOP, LIMESTONE); // cornice
-    // low plinth band
-    for (let z = NAVE_Z0; z <= APSE_CZ; z++) {
+    for (const [zs, ze] of outerWallSegments) {
+      bp.box(xa, xb, zs, ze, 0, L_AISLE_WALL_TOP - 1, STONE_BRICK);
+      bp.box(xa, xb, zs, ze, L_AISLE_WALL_TOP, L_AISLE_WALL_TOP, LIMESTONE); // cornice
+      // low plinth band
       const ext = xa === OUTER_N_X[0] ? xa : xb;
-      bp.setL(ext, 0, z, COBBLESTONE);
+      for (let z = zs; z <= ze; z++) bp.setL(ext, 0, z, COBBLESTONE);
     }
     // aisle windows: one 4-light lancet per bay
     for (const b of NAVE_BAYS) {
@@ -932,6 +936,8 @@ function buildTransept(bp: Blueprint): void {
 
 /** Apse ring pier angles in degrees from the east axis (+z), positive toward +x. */
 const APSE_PIERS = [-90, -54, -18, 18, 54, 90] as const;
+/** Cornice level of the apse's ambulatory outer wall (lower than the straight aisles). */
+const APSE_WALL_TOP = 13;
 /** Sector / chapel centre angles. */
 const APSE_SECTORS = [-72, -36, 0, 36, 72] as const;
 
@@ -1024,61 +1030,69 @@ function buildApse(bp: Blueprint): void {
         }
         bp.setL(x, Lc, z, id);
       } else if (r >= 14.0 && r < 16.0) {
-        // outer wall: ashlar up to the parapet-cornice, which hides the lean-to roof
-        for (let L = 0; L <= L_AISLE_WALL_TOP - 1; L++) bp.setL(x, L, z, STONE_BRICK);
-        bp.setL(x, L_AISLE_WALL_TOP, z, LIMESTONE);
+        // outer wall: ashlar up to the cornice; the ambulatory roof rises behind it
+        for (let L = 0; L <= APSE_WALL_TOP - 1; L++) bp.setL(x, L, z, STONE_BRICK);
+        bp.setL(x, APSE_WALL_TOP, z, LIMESTONE);
         bp.setL(x, 0, z, COBBLESTONE);
       }
     }
   }
 
-  // ---- Radiating chapels (small apsidioles with a single outward lancet) -----
+  // ---- Radiating chapels (five apsidioles with one tall outward lancet each) --
   for (const s of APSE_SECTORS) {
     const dirx = Math.sin(deg(s));
     const dirz = Math.cos(deg(s));
-    const cx = AXIS + 16.2 * dirx;
-    const cz = APSE_CZ + 16.2 * dirz;
+    const cx = AXIS + 16.8 * dirx;
+    const cz = APSE_CZ + 16.8 * dirz;
 
     for (let z = 100; z <= 126; z++) {
-      for (let x = 44; x <= 83; x++) {
+      for (let x = 44; x <= 86; x++) {
         const ex = x + 0.5 - cx;
         const ez = z + 0.5 - cz;
         const rc = Math.hypot(ex, ez);
-        if (rc >= 3.1) continue;
+        if (rc >= 3.7) continue;
         const outward = rc > 0.01 ? (ex * dirx + ez * dirz) / rc : 1;
         const tangential = ex * dirz - ez * dirx;
 
-        if (rc < 1.8) {
+        const rAll = Math.hypot(x + 0.5 - AXIS, z + 0.5 - APSE_CZ);
+        if (rc < 2.4) {
           // interior + opening through the ambulatory outer wall
           bp.setL(x, 0, z, LIMESTONE);
-          for (let L = 1; L <= 8; L++) bp.setL(x, L, z, AIR);
-          for (let L = 9; L <= L_AISLE_WALL_TOP - 1; L++) bp.setL(x, L, z, STONE_BRICK);
-          bp.setL(x, L_AISLE_WALL_TOP, z, LIMESTONE);
-        } else {
-          // chapel wall with one narrow outward lancet
-          for (let L = 0; L <= 10; L++) bp.setL(x, L, z, STONE_BRICK);
-          if (outward > 0.25 && Math.abs(tangential) <= 0.95) {
-            const topL = Math.abs(tangential) <= 0.45 ? 8 : 7;
-            for (let L = 3; L <= topL; L++) {
+          for (let L = 1; L <= 9; L++) bp.setL(x, L, z, AIR);
+          for (let L = 10; L <= APSE_WALL_TOP - 1; L++) bp.setL(x, L, z, STONE_BRICK);
+          bp.setL(x, APSE_WALL_TOP, z, LIMESTONE);
+        } else if (rAll >= 14.0) {
+          // chapel wall (never intrudes into the ambulatory) with a tall outward lancet
+          for (let L = 0; L <= 12; L++) bp.setL(x, L, z, STONE_BRICK);
+          if (outward > 0.25 && Math.abs(tangential) <= 1.05) {
+            const topL = Math.abs(tangential) <= 0.55 ? 10 : 9;
+            bp.setL(x, 3, z, LIMESTONE); // sill
+            for (let L = 4; L <= topL; L++) {
               let g: number;
               if (L === topL) g = GLASS_GOLD;
-              else if (Math.abs(tangential) <= 0.45) g = L % 2 === 0 ? GLASS_GOLD : GLASS_BLUE;
+              else if (Math.abs(tangential) <= 0.55) g = L % 3 === 1 ? GLASS_GOLD : GLASS_BLUE;
               else g = GLASS_RED;
               bp.setL(x, L, z, g);
             }
           }
         }
-        // slate half-dome roof
-        const Lr = 11 + Math.round((3.1 - rc) * 0.95);
-        bp.setL(x, Lr, z, SLATE);
-        bp.setL(x, Lr - 1, z, SLATE);
+        // slate half-dome roof with a small gold finial
+        if (rAll >= 14.0) {
+          const Lr = 13 + Math.round((3.7 - rc) * 1.0);
+          bp.setL(x, Lr, z, SLATE);
+          bp.setL(x, Lr - 1, z, SLATE);
+          if (rc < 0.8) {
+            bp.setL(x, Lr + 1, z, GOLD);
+            bp.setL(x, Lr + 2, z, GOLD);
+          }
+        }
       }
     }
   }
 
   // ---- Apse roofs: concentric cones + ambulatory lean-to ---------------------
   for (let z = 100; z <= 127; z++) {
-    for (let x = 44; x <= 83; x++) {
+    for (let x = 42; x <= 85; x++) {
       const r = Math.hypot(x + 0.5 - AXIS, z + 0.5 - APSE_CZ);
       if (r < 8.6) {
         const Lr = L_EAVES + Math.round((8.6 - r) * 8.4 / 8.6);
@@ -1086,7 +1100,8 @@ function buildApse(bp: Blueprint): void {
         bp.setL(x, Lr - 1, z, SLATE);
       }
       if (r >= 8.0 && r < 14.0) {
-        const Lr = 16 + Math.round((14.0 - r) * 4 / 6);
+        // lean-to ambulatory roof rising from the outer wall toward the choir wall
+        const Lr = APSE_WALL_TOP + Math.round((13.5 - r) * 0.85);
         bp.setL(x, Lr, z, SLATE);
         bp.setL(x, Lr - 1, z, SLATE);
       }
@@ -1460,16 +1475,13 @@ function buildCentralBay(bp: Blueprint): void {
     for (let L = 18; L <= 33; L++) {
       const c = roseColor(x + 0.5 - AXIS, L - 25.0 + 0.5, R);
       if (c === null) continue;
-      if (isGlass(c)) {
-        // glass sits flush with the exterior face so it catches the sun; the
-        // wall behind it is opened so the window also reads from the narthex
-        bp.setL(x, L, FACADE_Z0, c);
-        bp.setL(x, L, FACADE_Z0 + 1, c);
-        bp.setL(x, L, FACADE_Z0 + 2, AIR);
-        bp.setL(x, L, FACADE_Z0 + 3, AIR);
-      } else {
-        for (let z = FACADE_Z0; z <= FACADE_Z1; z++) bp.setL(x, L, z, LIMESTONE);
-      }
+      // The whole rose (glass + limestone tracery) is a 2-block-thick screen
+      // flush with the exterior face, with the rear 2 blocks of wall opened away
+      // so the same pattern reads from both the parvis and the narthex.
+      bp.setL(x, L, FACADE_Z0, c);
+      bp.setL(x, L, FACADE_Z0 + 1, c);
+      bp.setL(x, L, FACADE_Z0 + 2, AIR);
+      bp.setL(x, L, FACADE_Z0 + 3, AIR);
     }
   }
 
@@ -1701,16 +1713,16 @@ export function buildCathedralMap(seed: number = 1337, robotDefs: readonly Robot
     name: PLAYER_NAME,
     x: AXIS,
     y: G + 1,
-    z: 5.5,
+    z: 4.5,
     yaw: Math.PI, // face +z (south) toward the cathedral
-    pitch: 0.36, // look up at the west front and spires
+    pitch: 0.4, // look up at the west front and spires
     inventory: { ...CATHEDRAL_KIT },
   };
 
   const robotSpots: Array<{ x: number; z: number; facing: Facing }> = [
-    { x: 58, z: 10, facing: "south" },
-    { x: 70, z: 10, facing: "south" },
-    { x: 64, z: 15, facing: "south" },
+    { x: 58, z: 11, facing: "south" },
+    { x: 70, z: 11, facing: "south" },
+    { x: 64, z: 14, facing: "south" },
   ];
   const robots: RobotInfo[] = robotDefs.map((def, i) => {
     const spot = robotSpots[i % robotSpots.length];

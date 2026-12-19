@@ -45,7 +45,9 @@ function describeBlockRow(b: (typeof BLOCKS)[number]): string {
  * The static system prompt: identity, world rules, tool guidance, response style.
  * Deterministic and built from the shared registries.
  */
-export function buildSystemPrompt(): string {
+export function buildSystemPrompt(
+  size: { x: number; y: number; z: number } = { x: WORLD_SIZE.x, y: WORLD_SIZE.y, z: WORLD_SIZE.z },
+): string {
   const solidBlocks = BLOCKS.filter((b) => b.id !== AIR);
   const blockRows = solidBlocks.map(describeBlockRow).join("\n");
   const airBlock = BLOCKS.find((b) => b.id === AIR);
@@ -60,7 +62,7 @@ export function buildSystemPrompt(): string {
     "You are a robot worker in RobotCraft, a shared 3D block world. You act only through the tools provided in this request; you cannot use files, a shell, the internet, or anything outside the game.",
     "",
     "WORLD RULES",
-    `- The world is a finite 3D grid of blocks (${WORLD_SIZE.x} x ${WORLD_SIZE.y} x ${WORLD_SIZE.z} cells). Coordinates are integer cell coordinates.`,
+    `- The world is a finite 3D grid of blocks (${size.x} x ${size.y} x ${size.z} cells). Coordinates are integer cell coordinates.`,
     "- Directions: +X is east, +Y is up, +Z is south, and north is -Z.",
     "- A block at cell (x, y, z) fills the cube [x, x+1] x [y, y+1] x [z, z+1]. y = 0 is the bedrock floor at the bottom.",
     "- The world is shared and editable. A human player character may be nearby and building in the same world; players can break and place blocks too. They appear in observations under PLAYERS. Your edits, other robots' edits, and the player's edits all change the same world, so re-observe when something is not as you expected.",

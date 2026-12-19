@@ -14,7 +14,8 @@
     "dev:client": "npm run dev -w client",
     "build": "npm run build -w client",
     "test": "npm run test -w server",
-    "typecheck": "npm run typecheck -w shared && npm run typecheck -w server && npm run typecheck -w client"
+    "typecheck": "npm run typecheck -w shared && npm run typecheck -w server && npm run typecheck -w client",
+    "map:cathedral": "tsx scripts/build-cathedral.ts"
   },
   "devDependencies": {
     "concurrently": "^10.1.0",

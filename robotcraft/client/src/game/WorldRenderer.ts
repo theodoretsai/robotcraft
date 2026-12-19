@@ -31,8 +31,8 @@ const FOG_FAR = 190;
 
 // Lights
 const HEMI_SKY = 0xc4e3ff;
-const HEMI_GROUND = 0x6e7a55;
-const HEMI_INTENSITY = 0.9;
+const HEMI_GROUND = 0x8f8a7c;
+const HEMI_INTENSITY = 1.02;
 const SUN_COLOR = 0xfff1d6;
 const SUN_INTENSITY = 2.2;
 /** Sun offset relative to the shadow focus point (constant direction; from the north-west so west fronts are lit). */

@@ -649,3 +649,15 @@ Build: better textures, ambient occlusion, sounds (optional), follow/focus camer
 2. **Building mode:** survival-flavored with a starting kit (`wood_pickaxe ×1, planks ×32, cobblestone ×32, dirt ×16`), hold-to-break timing, drops auto-collected into inventory, no player crafting UI in v1 (recommended) — or a creative-style palette with infinite blocks and instant break? (A config switch `BUILD_MODE=survival|creative` is cheap if you want both.)
 3. **World size & numbers:** 128 × 48 × 128 world, 3 robots, 100 actions/turn, 8 steps/move, effort `medium` — all config; pick what feels right for the first playtest.
 4. **Stack & model:** TypeScript monorepo with Three.js in the browser and `claude-opus-5-5` as the default robot brain (as in v0.1).
+
+---
+
+## 14. Update — blueprint proof: the Cathedral of the Block
+
+An experiment tested why LLM-driven robots build poorly (small 3×3 huts) even though the same models can design rich structures when given a global plan. The result is a real-scale Gothic cathedral map (1 block = 1 m, 91 × 60 m footprint, vault crown 38 m, twin spires to 78 m with crosses at 85 m, crossing flèche and cross to 102 m) generated from a single deterministic blueprint, now the default save in the workspace, plus ten decorative blocks (ashlar, limestone, slate, gold, five stained-glass colours).
+
+- **Map and screenshots:** [`docs/cathedral-map.md`](cathedral-map.md) and `docs/cathedral/*.png`.
+- **Blueprint:** `robotcraft/server/src/world/cathedral.ts` (~1,400 lines of parametric sections: pointed arches, rose-window painter, vaults, flyers, spires, chapels) driven into a 128 × 128 × 160 world by `npm run map:cathedral` (`robotcraft/scripts/build-cathedral.ts`).
+- **Proof point:** the same design ability is unusable with the current robot interface — an `observe` window of radius ≤ 4, 1-block `place` actions, 100 actions per turn, fresh context per prompt, no design artifact. Building this cathedral block-by-block through today's tools would take hundreds of turns; the blueprint executes it in 30 ms.
+- **Proposed direction (§6 of `cathedral-map.md`):** make a blueprint a first-class server object (named parts, validated architectural primitives); add free design tools (`design_set`, `design_validate`, `design_preview`, `design_status` diffing planned vs. built); add bulk, validated construction (`build(part)` / `place_batch` costing per block or per primitive); return global orthographic views and a plan-vs-built diff from observation; assign blueprint parts to teammates through `ask_robot`; persist the job across turns. Next step: a robot builds a one-bay chapel from its own blueprint.
+- **Verification:** `npm test` (165 tests, 9 for the cathedral map incl. walkability and roof-coverage checks), `npm run typecheck`, `npm run build`, and the WebSocket smoke test on a fresh scratch server (SMOKE PASS).

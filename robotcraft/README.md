@@ -2,7 +2,9 @@
 
 A 3D Minecraft-style browser game where you play a character on a voxel island **building and mining alongside robots whose brains are Claude, acting through MCP tools**. You talk to robots in plain language; they walk, mine, craft and build in turns — one MCP tool call is one action, and each prompt gives a robot a bounded budget of actions.
 
-Design document: [`../docs/robotcraft-design.md`](../docs/robotcraft-design.md).
+Design document: [`../docs/robotcraft-design.md`](../docs/robotcraft-design.md) · Cathedral map & blueprint design note: [`../docs/cathedral-map.md`](../docs/cathedral-map.md).
+
+> **Cathedral map:** the save in `server/data/robotcraft.db` is currently a real-scale Gothic cathedral map (128 × 128 × 160, 1 block = 1 m, twin 78 m spires, crossing flèche, rose windows, walkable interior) built from a blueprint generator. `npm run dev` spawns you on the parvis facing the west front. Rebuild/reset it any time with `npm run map:cathedral` (backs up the previous save to `robotcraft.db.bak`); delete `server/data/robotcraft.db*` for a fresh default 128 × 48 × 128 world. `?hud=0&cam=x,y,z,yawDeg,pitchDeg` pins a spectator camera for screenshots and fly-throughs. See [`../docs/cathedral-map.md`](../docs/cathedral-map.md).
 
 ## Quick start
 
@@ -40,13 +42,13 @@ npm run dev:fake                             # scripted demo brain
 | `E` (or `Enter`) | Talk to the robot in front of you: face a robot within reach and press E → prompt bar opens addressed to it; type a request, Enter to send |
 | Click a robot | Select & inspect it (or pick in the prompt bar) |
 
-Starting kit: wood pickaxe, 32 planks, 32 cobblestone, 16 dirt. Stone & coal need a pickaxe (tier 1), iron ore needs a stone pickaxe (tier 2, robots can craft one). Bedrock is unbreakable. Drops go straight to your inventory.
+Starting kit (default world): wood pickaxe, 32 planks, 32 cobblestone, 16 dirt. Stone & coal need a pickaxe (tier 1), iron ore needs a stone pickaxe (tier 2, robots can craft one). Bedrock is unbreakable. Drops go straight to your inventory. On the cathedral map the kit also carries the architectural blocks (stone_brick, limestone, slate, stained glass, gold) so you can keep building on the cathedral.
 
 You can keep playing while a robot is working: the world is shared and edits apply immediately. Prompts are queued FIFO; one robot turn runs at a time.
 
 ## What's in the MVP
 
-- **3D voxel world** — 128 × 48 × 128 island generated from a seed (hills, sand ring, stone, ~40 trees, coal & iron veins), rendered with chunked face-culled meshes (16³ chunks, texture atlas from procedural pixel art), sun + shadows, sky and fog.
+- **3D voxel world** — 128 × 48 × 128 island generated from a seed (hills, sand ring, stone, ~40 trees, coal & iron veins), rendered with chunked face-culled meshes (16³ chunks, texture atlas from procedural pixel art), sun + shadows, sky and fog. Worlds can be any size: the cathedral map is 128 × 128 × 160 with 10 extra decorative blocks (stone_brick, limestone, slate, gold, 6 stained-glass colours), each with a procedural texture.
 - **Player character** — continuous AABB physics (walk, sprint, jump, gravity, collision), first-person camera with pointer lock, third-person toggle with a visible avatar, void respawn. Robots spawn next to you and face you.
 - **Minecraft-style building** — crosshair DDA raycast (reach 5), block outline, ghost preview, hold-to-break with per-block times, tool tiers and crack overlay, particles, 9-slot hotbar with counts and icons. All player edits are validated server-side through the same rules the robots obey.
 - **Robots (3 by default: Rusty, Bolt, Pip)** — turn-based LLM agents. Each turn: in-process MCP server (8 tools: `observe`, `inventory`, `move_to`, `mine`, `place`, `craft`, `say`, `ask_robot` — robots can ask teammate robots for help, which runs a short nested turn for the teammate and shows as robot-to-robot chat) → Claude tool-use loop → validated atomic actions → live deltas to the browser. Action budget 100/turn (practically non-binding), teammates asked via `ask_robot` get their own 30-action turn, failed calls cost 0, forced summary at budget end, parallel tool calls executed sequentially, 4.5-block reach, A* pathfinding (≤ 8 steps per `move_to`).
@@ -70,7 +72,9 @@ robotcraft/
                    player controller, builder, robot views, avatar, effects
     state/         zustand store + WebSocket client
     ui/            React HUD components
-  scripts/smoke-ws.mjs   end-to-end WS smoke test against a running server
+  scripts/smoke-ws.mjs       end-to-end WS smoke test against a running server
+  scripts/build-cathedral.ts builds the cathedral map save (npm run map:cathedral)
+  server/src/world/cathedral.ts  the cathedral blueprint generator
 ```
 
 ## Configuration (env vars)
@@ -91,8 +95,10 @@ robotcraft/
 ## Tests & verification
 
 ```bash
-npm test                     # 140 vitest tests: sim rules, pathfinding, observation,
-                             # player build validation, fake brain via MCP, Claude runner loop
+npm test                     # 165 vitest tests: sim rules, pathfinding, observation,
+                             # player build validation, fake brain via MCP, Claude runner loop,
+                             # cathedral blueprint (architecture, walkability, roof coverage)
+npm run map:cathedral        # regenerate the cathedral map save (~30 ms)
 npm run typecheck            # shared + server + client
 npm run build                # production build of the client
 
@@ -105,6 +111,6 @@ The smoke test checks: snapshot + world size, spawn placement (player on grass, 
 
 ## Known limitations (MVP)
 
-- The real Claude brain path is covered by unit tests with a mocked Anthropic client; it has not been exercised against the live API in this environment (no credentials were configured). If a live call fails, the robot replies with a clear error in chat and the turn still ends cleanly.
-- Visual rendering and pointer-lock behavior were verified via typechecks, production build, and headless logic harnesses — not in a real browser session.
+- The real Claude brain path is covered by unit tests with a mocked Anthropic client and was exercised against the live API for simple prompts; complex build prompts are still slow (a 3×3 hut took 81 actions / ~6 minutes and multi-robot delegation can run much longer) and API billing errors now pause robot turns with a clear system message.
+- A misbehaving robot is not the only failure mode: robots still build poorly without a blueprint — see [`../docs/cathedral-map.md`](../docs/cathedral-map.md) for the analysis and the proposed blueprint/design tools.
 - Single human player, no crafting UI for the player (robots craft), no smelting, day/night, water, mobs or combat. See design doc §12 for the full out-of-scope list.

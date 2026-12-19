@@ -90,6 +90,7 @@ function makeWorld(
   };
   return {
     rev: 7,
+    size: { x: 128, y: 48, z: 128 },
     getBlock: () => 0,
     getRobot: (id: string) => robots.find((r) => r.id === id),
     getRobots: () => robots,

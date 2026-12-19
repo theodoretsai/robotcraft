@@ -36,6 +36,7 @@ export interface PlayerStateReport {
 /** Implemented by server/src/world/world.ts (WorldSim). */
 export interface IWorldSim {
   readonly rev: number;
+  readonly size: { x: number; y: number; z: number };
   getBlock(x: number, y: number, z: number): number;
   getRobot(id: string): RobotInfo | undefined;
   getRobots(): RobotInfo[];

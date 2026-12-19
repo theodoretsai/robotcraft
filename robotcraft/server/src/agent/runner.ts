@@ -267,7 +267,7 @@ export async function runClaudeTurn(opts: RunTurnOptions): Promise<TurnOutcome> 
     ];
 
     const client: any = opts.claudeClient ?? createAnthropicClient();
-    const system = buildSystemPrompt();
+    const system = buildSystemPrompt(world.size);
     const maxLlmCalls = 2 * budget + 4;
     let llmCalls = 0;
     let used = 0;
