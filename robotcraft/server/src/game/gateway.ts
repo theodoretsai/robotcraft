@@ -7,22 +7,31 @@
  *   `build_break`) which reuses the exact same WorldSim rules as robots.
  * - Broadcasts deltas and chat/turn events from the scheduler.
  */
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import zlib from "node:zlib";
 import { WebSocketServer, WebSocket, type RawData } from "ws";
 import type { Delta, ServerMessage } from "shared";
+import type { TraceBus } from "../agent/tracer.ts";
 import type { Config, IWorldSim } from "../contracts.ts";
+import { renderDashboardHtml } from "../dashboard/ui.ts";
 import type { Scheduler } from "./scheduler.ts";
 
 export interface GatewayDeps {
   world: IWorldSim;
   scheduler: Scheduler;
   config: Config;
+  tracer?: TraceBus;
   onPlayerEvent?: (kind: string, payload: Record<string, unknown>) => void;
 }
 
 export interface Gateway {
   broadcast: (msg: ServerMessage) => void;
   close: () => Promise<void>;
+  /** Bound TCP port once listening (useful when started with port 0 in tests). */
+  getPort: () => number;
+  /** Resolves with the bound TCP port once the HTTP/WS server is listening. */
+  ready: Promise<number>;
 }
 
 const SYSTEM_FROM = { kind: "system", id: "system", name: "System" } as const;
@@ -43,9 +52,201 @@ function isInt(v: unknown): v is number {
   return typeof v === "number" && Number.isInteger(v);
 }
 
+export interface DashboardHttpDeps {
+  config: Config;
+  tracer?: TraceBus;
+  sseClients?: Set<http.ServerResponse>;
+}
+
+/**
+ * Pure HTTP request handler serving the Chrome Agent Logger dashboard and the
+ * JSON / NDJSON / SSE trace endpoints. Exported separately so it can be unit
+ * tested in-process without binding a TCP port.
+ */
+export function createDashboardHttpHandler(
+  deps: DashboardHttpDeps,
+): (req: http.IncomingMessage, res: http.ServerResponse) => void {
+  const { config, tracer } = deps;
+  const sseClients = deps.sseClients ?? new Set<http.ServerResponse>();
+  const dashboardHtml = renderDashboardHtml();
+
+  const sendJson = (res: http.ServerResponse, status: number, body: unknown): void => {
+    res.writeHead(status, {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type",
+    });
+    res.end(JSON.stringify(body));
+  };
+
+  return (req: http.IncomingMessage, res: http.ServerResponse): void => {
+    const method = (req.method ?? "GET").toUpperCase();
+    let url: URL;
+    try {
+      url = new URL(req.url ?? "/", "http://localhost");
+    } catch {
+      sendJson(res, 400, { error: "Invalid request URL" });
+      return;
+    }
+    const pathname = url.pathname;
+
+    if (method === "OPTIONS") {
+      res.writeHead(204, {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type",
+      });
+      res.end();
+      return;
+    }
+
+    if (method === "GET" && (pathname === "/" || pathname === "/dashboard" || pathname === "/logger")) {
+      res.writeHead(200, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+      });
+      res.end(dashboardHtml);
+      return;
+    }
+
+    if (method === "GET" && pathname === "/api/traces") {
+      const rawLimit = Number(url.searchParams.get("limit") ?? "50");
+      const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(200, Math.trunc(rawLimit)) : 50;
+      const robot = url.searchParams.get("robot") ?? undefined;
+      sendJson(res, 200, {
+        turns: tracer ? tracer.listTurns(limit, robot) : [],
+        brain: {
+          brain: config.brain,
+          model: config.brain === "fake" ? "scripted-demo" : config.model,
+        },
+        jsonlPath: tracer?.getJsonlPath() ?? null,
+      });
+      return;
+    }
+
+    if (method === "GET" && pathname === "/api/traces/export.jsonl") {
+      const rawLimit = Number(url.searchParams.get("limit") ?? "25");
+      const limitTurns = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(200, Math.trunc(rawLimit)) : 25;
+      const body = tracer
+        ? tracer.exportJsonl({
+            turnId: url.searchParams.get("turn") ?? undefined,
+            robot: url.searchParams.get("robot") ?? undefined,
+            kind: url.searchParams.get("kind") ?? undefined,
+            limitTurns,
+          })
+        : "";
+      res.writeHead(200, {
+        "Content-Type": "application/x-ndjson; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Access-Control-Allow-Origin": "*",
+      });
+      res.end(body);
+      return;
+    }
+
+    if (method === "GET" && pathname === "/api/traces/stream") {
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+        "Access-Control-Allow-Origin": "*",
+      });
+      const safeWrite = (chunk: string): boolean => {
+        if (res.writableEnded || res.destroyed) return false;
+        try {
+          res.write(chunk);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+
+      safeWrite(": connected\n\n");
+      sseClients.add(res);
+
+      let cleaned = false;
+      let heartbeat: ReturnType<typeof setInterval> | null = null;
+      let unsub: (() => void) | null = null;
+      const cleanup = (): void => {
+        if (cleaned) return;
+        cleaned = true;
+        if (heartbeat) clearInterval(heartbeat);
+        unsub?.();
+        sseClients.delete(res);
+      };
+
+      unsub = tracer
+        ? tracer.subscribe((payload) => {
+            if (!safeWrite(`data: ${JSON.stringify(payload)}\n\n`)) cleanup();
+          })
+        : null;
+      heartbeat = setInterval(() => {
+        if (!safeWrite(": ping\n\n")) cleanup();
+      }, 20_000);
+      heartbeat.unref();
+      req.on("close", cleanup);
+      res.on("error", cleanup);
+      return;
+    }
+
+    if (method === "POST" && pathname === "/api/traces/clear") {
+      tracer?.clear();
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    if (method === "GET" && pathname.startsWith("/api/traces/")) {
+      let turnId: string;
+      try {
+        turnId = decodeURIComponent(pathname.slice("/api/traces/".length));
+      } catch {
+        sendJson(res, 400, { error: "Invalid turnId encoding" });
+        return;
+      }
+      if (!turnId) {
+        sendJson(res, 400, { error: "Missing turnId" });
+        return;
+      }
+      const found = tracer?.getTurn(turnId) ?? null;
+      if (!found) {
+        sendJson(res, 404, { error: "Turn not found" });
+        return;
+      }
+      sendJson(res, 200, found);
+      return;
+    }
+
+    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Not found");
+  };
+}
+
 export function startGateway(deps: GatewayDeps): Gateway {
-  const { world, scheduler, config } = deps;
-  const wss = new WebSocketServer({ port: config.port });
+  const { world, scheduler, config, tracer } = deps;
+  const sseClients = new Set<http.ServerResponse>();
+  const httpServer = http.createServer(createDashboardHttpHandler({ config, tracer, sseClients }));
+
+  const getPort = (): number => {
+    const addr = httpServer.address();
+    if (addr && typeof addr === "object") return (addr as AddressInfo).port;
+    return config.port;
+  };
+
+  const ready = new Promise<number>((resolve, reject) => {
+    httpServer.once("listening", () => resolve(getPort()));
+    httpServer.once("error", (err) => reject(err));
+  });
+  // Prevent unhandled rejection if caller doesn't await `ready`
+  ready.catch(() => {});
+
+  httpServer.on("error", (err) => {
+    console.error("[gateway] http server error:", err);
+  });
+  httpServer.listen(config.port);
+
+  const wss = new WebSocketServer({ server: httpServer });
   const sockets = new Set<WebSocket>();
 
   wss.on("error", (err) => {
@@ -242,14 +443,28 @@ export function startGateway(deps: GatewayDeps): Gateway {
       }
     }
     sockets.clear();
+    for (const res of sseClients) {
+      try {
+        res.end();
+      } catch {
+        /* ignore */
+      }
+    }
+    sseClients.clear();
     return new Promise<void>((resolve) => {
       try {
-        wss.close(() => resolve());
+        wss.close(() => {
+          if (!httpServer.listening) {
+            resolve();
+            return;
+          }
+          httpServer.close(() => resolve());
+        });
       } catch {
         resolve();
       }
     });
   };
 
-  return { broadcast, close };
+  return { broadcast, close, getPort, ready };
 }

@@ -49,9 +49,20 @@ CREATE TABLE IF NOT EXISTS events (
 );
 `;
 
+export const AGENT_TRACES_TABLE_SQL = `
+CREATE TABLE IF NOT EXISTS agent_traces (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  turn_id TEXT NOT NULL,
+  ts INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  payload TEXT NOT NULL
+);
+`;
+
 export const INDEXES_SQL = `
 CREATE INDEX IF NOT EXISTS idx_turns_started_at ON turns (started_at);
 CREATE INDEX IF NOT EXISTS idx_events_turn_id ON events (turn_id);
+CREATE INDEX IF NOT EXISTS idx_agent_traces_turn ON agent_traces (turn_id, id ASC);
 `;
 
 /** All statements needed to create the schema; safe to run on every boot. */
@@ -59,6 +70,7 @@ export const SCHEMA_STATEMENTS: string[] = [
   SAVES_TABLE_SQL,
   TURNS_TABLE_SQL,
   EVENTS_TABLE_SQL,
+  AGENT_TRACES_TABLE_SQL,
   INDEXES_SQL,
 ];
 

@@ -33,6 +33,7 @@ import type {
 import { callClaude, createAnthropicClient } from "./claude.ts";
 import { buildFirstUserMessage, buildSystemPrompt } from "./prompt.ts";
 import { summarizeToolResult, toAnthropicTools, toolResultBlock } from "./tools.ts";
+import { asTraceBus } from "./tracer.ts";
 
 const BUDGET_EXHAUSTED_RESULT = JSON.stringify(
   makeError("BUDGET_EXHAUSTED", "Action budget exhausted; no more actions this turn."),
@@ -212,6 +213,8 @@ export async function runClaudeTurn(opts: RunTurnOptions): Promise<TurnOutcome> 
   const usage: TokenUsage = zeroUsage();
   let actionsUsed = 0;
   let mcp: McpSession | null = opts.mcp ?? null;
+  const tracer = asTraceBus(opts.tracer);
+  const traceTurnId = opts.rootTurnId ?? opts.turnId;
 
   const endTurn = (reply: string, error?: string): TurnOutcome => {
     const clean = reply.trim() || "Done.";
@@ -360,6 +363,8 @@ export async function runClaudeTurn(opts: RunTurnOptions): Promise<TurnOutcome> 
         robotId: target.id,
         prompt: `Your teammate ${senderName} asks: ${message}\n(You are helping a teammate right now: you cannot ask other robots this turn — do the work yourself and end with a short reply to ${senderName}.)`,
         turnId: `${opts.turnId}:ask:${target.id}`,
+        rootTurnId: traceTurnId,
+        tracer: opts.tracer,
         budget: ASK_ROBOT_BUDGET,
         depth: depth + 1,
         recentEvents: [],
@@ -400,8 +405,32 @@ export async function runClaudeTurn(opts: RunTurnOptions): Promise<TurnOutcome> 
       if (opts.signal?.aborted) return endTurn("Turn cancelled.");
 
       llmCalls++;
+      const roundStart = Date.now();
       const resp = await ask();
+      const roundMs = Math.max(0, Date.now() - roundStart);
       addUsage(usage, resp.usage);
+
+      const calls = resp.content.filter((b: any) => b && b.type === "tool_use");
+
+      if (tracer) {
+        tracer.emit(traceTurnId, "llm_round", {
+          round: llmCalls,
+          robotId: robot.id,
+          robotName: robot.name,
+          robotColor: robot.color,
+          depth,
+          durationMs: roundMs,
+          stopReason: resp.stopReason,
+          thinking: resp.thinking ?? "",
+          text: resp.text,
+          toolCalls: calls.map((c: any) => ({
+            id: String(c.id ?? ""),
+            name: String(c.name ?? ""),
+            args: extractToolArgs(c),
+          })),
+          usage: resp.usage,
+        });
+      }
 
       if (resp.stopReason === "refusal") {
         return endTurn("I couldn't do that.");
@@ -409,7 +438,6 @@ export async function runClaudeTurn(opts: RunTurnOptions): Promise<TurnOutcome> 
 
       messages.push({ role: "assistant", content: resp.content });
 
-      const calls = resp.content.filter((b: any) => b && b.type === "tool_use");
       if (calls.length === 0 || resp.stopReason !== "tool_use") {
         return endTurn(resp.text || emptyReplyFallback(resp.stopReason, used, budget));
       }
@@ -437,6 +465,17 @@ export async function runClaudeTurn(opts: RunTurnOptions): Promise<TurnOutcome> 
 
         const r = await session.callTool(toolName, args);
         const text = typeof r?.text === "string" ? r.text : "";
+        if (tracer && toolName === "observe") {
+          tracer.emit(traceTurnId, "observation", {
+            round: llmCalls,
+            robotId: robot.id,
+            robotName: robot.name,
+            robotColor: robot.color,
+            depth,
+            radius: args.radius ?? OBSERVE_DEFAULT_RADIUS,
+            output: text,
+          });
+        }
         const s = summarizeToolResult(toolName, args, text);
         if (s.cost > 0) used += s.cost;
         actionsUsed += s.cost;
@@ -467,8 +506,26 @@ export async function runClaudeTurn(opts: RunTurnOptions): Promise<TurnOutcome> 
         if (opts.signal?.aborted) return endTurn("Turn cancelled.");
         // One forced-summary request: tool_choice "none" makes the model answer in text.
         messages.push({ role: "user", content: SUMMARY_PROMPT });
+        const finalStart = Date.now();
         const final = await ask("none");
+        const finalMs = Math.max(0, Date.now() - finalStart);
         addUsage(usage, final.usage);
+        if (tracer) {
+          tracer.emit(traceTurnId, "llm_round", {
+            round: llmCalls + 1,
+            robotId: robot.id,
+            robotName: robot.name,
+            robotColor: robot.color,
+            depth,
+            forcedSummary: true,
+            durationMs: finalMs,
+            stopReason: final.stopReason,
+            thinking: final.thinking ?? "",
+            text: final.text,
+            toolCalls: [],
+            usage: final.usage,
+          });
+        }
         return endTurn(final.text || `I used ${used} of ${budget} actions this turn.`);
       }
     }

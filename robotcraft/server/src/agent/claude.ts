@@ -26,6 +26,8 @@ export interface ClaudeCallResult {
   content: any[];
   stopReason: string;
   text: string;
+  /** Extracted adaptive-thinking text (if any thinking blocks were returned). */
+  thinking?: string;
   usage: TokenUsage;
 }
 
@@ -75,6 +77,16 @@ export async function callClaude(o: ClaudeCallOptions): Promise<ClaudeCallResult
     .filter((b: any) => b && b.type === "text" && typeof b.text === "string")
     .map((b: any) => b.text as string)
     .join("");
+  const thinkingParts: string[] = [];
+  for (const b of content) {
+    if (!b || typeof b !== "object") continue;
+    if (b.type === "thinking" && typeof b.thinking === "string" && b.thinking.trim()) {
+      thinkingParts.push(b.thinking.trim());
+    } else if (b.type === "redacted_thinking") {
+      thinkingParts.push("[redacted thinking]");
+    }
+  }
+  const thinking = thinkingParts.join("\n\n");
 
   const rawUsage = msg?.usage ?? {};
   const usage: TokenUsage = {
@@ -85,5 +97,5 @@ export async function callClaude(o: ClaudeCallOptions): Promise<ClaudeCallResult
 
   const stopReason = typeof msg?.stop_reason === "string" && msg.stop_reason ? msg.stop_reason : "end_turn";
 
-  return { content, stopReason, text, usage };
+  return { content, stopReason, text, ...(thinking ? { thinking } : {}), usage };
 }

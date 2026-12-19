@@ -15,6 +15,7 @@
     "build": "npm run build -w client",
     "test": "npm run test -w server",
     "typecheck": "npm run typecheck -w shared && npm run typecheck -w server && npm run typecheck -w client",
+    "logs": "tsx scripts/agent-logs.ts",
     "map:cathedral": "tsx scripts/build-cathedral.ts"
   },
   "devDependencies": {

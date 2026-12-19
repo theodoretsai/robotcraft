@@ -128,6 +128,10 @@ export interface RunTurnOptions {
   mcpFactory?: (robotId: string) => Promise<McpSession>;
   /** Nesting depth for ask_robot (0 = a robot acting on a player prompt; 1 = helping a teammate). */
   depth?: number;
+  /** Top-level turnId when running a nested ask_robot turn (keeps traces grouped under parent turn). */
+  rootTurnId?: string;
+  /** Optional TraceBus for structured live & persisted agent logging. */
+  tracer?: unknown;
 }
 
 export type RunTurnFn = (opts: RunTurnOptions) => Promise<TurnOutcome>;
@@ -146,6 +150,8 @@ export interface Config {
   dbPath: string;
   seed: number;
   saveIntervalMs: number;
+  /** Optional JSONL file path for append-only structured agent trace logs (empty/omitted disables file output). */
+  traceLogPath?: string;
   /** True when brain was forced to fake because no credentials were found. */
   brainAutoFake?: boolean;
 }
@@ -178,4 +184,5 @@ export interface SchedulerDeps {
   send: (msg: ServerMessage) => void;
   runTurn: RunTurnFn;
   config: Config;
+  tracer?: unknown;
 }
