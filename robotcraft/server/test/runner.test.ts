@@ -868,6 +868,35 @@ describe("runClaudeTurn", () => {
     expect(requests[2].messages.at(-1).content[0].content).toContain("cannot ask other robots");
   });
 
+  it("HTTP 402 / insufficient balance -> friendly billing reply with error 'billing_error'", async () => {
+    const mcp = makeMcp();
+    const err = { status: 402, name: "PaymentRequiredError", message: "402 Insufficient Balance (billing_error)" };
+    const outcome = await runClaudeTurn(makeOpts({ mcp, claudeClient: failingClient(err) }));
+    expect(outcome.error).toBe("billing_error");
+    expect(outcome.reply.toLowerCase()).toContain("out of credit");
+    expect(outcome.reply).toContain("402");
+    expect(mcp.closeCalls).toBe(1);
+  });
+
+  it("ask_robot is limited to 6 requests per turn; the 7th is refused without starting a nested turn", async () => {
+    const world = makeWorld({ robots: [makeRobot(), makeRobot({ id: "robot_2", name: "Bolt" })] });
+    const responses: MockMessage[] = [];
+    for (let k = 1; k <= 6; k++) {
+      responses.push(msg([toolUse(`a${k}`, "ask_robot", { robot: "Bolt", message: `task ${k}` })], "tool_use"));
+      responses.push(msg([textBlock(`ok ${k}`)], "end_turn"));
+    }
+    responses.push(msg([toolUse("a7", "ask_robot", { robot: "Bolt", message: "task 7" })], "tool_use"));
+    responses.push(msg([textBlock("Finished myself.")], "end_turn"));
+    const { client, requests } = makeClaude(responses);
+    const outcome = await runClaudeTurn(
+      makeOpts({ world, claudeClient: client, mcpFactory: async () => makeMcp() }),
+    );
+    expect(outcome.reply).toBe("Finished myself.");
+    expect(outcome.actionsUsed).toBe(6);
+    expect(requests).toHaveLength(14);
+    expect(requests[13].messages.at(-1).content[0].content).toContain("already asked teammates 6 times");
+  });
+
   it("runTurn dispatches brain 'claude' to the Claude runner", async () => {
     const mcp = makeMcp();
     const { client } = makeClaude([msg([textBlock("Dispatched.")], "end_turn")]);

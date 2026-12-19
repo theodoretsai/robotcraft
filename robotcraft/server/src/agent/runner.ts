@@ -12,7 +12,15 @@
  * already applied stay applied (no rollback). The MCP session is always closed.
  */
 import Anthropic from "@anthropic-ai/sdk";
-import { ASK_ROBOT_BUDGET, OBSERVE_DEFAULT_RADIUS, makeError, makeOk, parseToolArgs } from "shared";
+import {
+  ASK_ROBOT_BUDGET,
+  MAX_ASKS_PER_TURN,
+  MAX_TEAMMATE_ACTIONS_PER_TURN,
+  OBSERVE_DEFAULT_RADIUS,
+  makeError,
+  makeOk,
+  parseToolArgs,
+} from "shared";
 import type {
   IWorldSim,
   McpSession,
@@ -165,6 +173,18 @@ function classifyError(err: unknown): ErrorInfo {
       log: true,
     };
   }
+  if (
+    status === 402 ||
+    name === "PaymentRequiredError" ||
+    /insufficient balance|billing_error/i.test(String(e?.message ?? ""))
+  ) {
+    return {
+      reply:
+        "My brain is out of credit: the Claude API returned 402 Insufficient Balance. Top up the API account or set ANTHROPIC_API_KEY to a working key, then try again.",
+      error: "billing_error",
+      log: false,
+    };
+  }
   if (err instanceof Anthropic.APIError || status !== undefined || name === "APIError") {
     const rawMessage = typeof e?.message === "string" ? e.message.trim() : "";
     const message = rawMessage || (status !== undefined ? `HTTP ${status}` : "unknown error");
@@ -251,6 +271,8 @@ export async function runClaudeTurn(opts: RunTurnOptions): Promise<TurnOutcome> 
     const maxLlmCalls = 2 * budget + 4;
     let llmCalls = 0;
     let used = 0;
+    let askCount = 0;
+    let teammateActionsUsed = 0;
 
     const ask = (toolChoice?: "auto" | "none") =>
       callClaude({
@@ -297,6 +319,24 @@ export async function runClaudeTurn(opts: RunTurnOptions): Promise<TurnOutcome> 
         );
       }
 
+      if (askCount >= MAX_ASKS_PER_TURN) {
+        return JSON.stringify(
+          makeError(
+            "BLOCKED",
+            `You already asked teammates ${MAX_ASKS_PER_TURN} times this turn — finish the remaining work yourself.`,
+          ),
+        );
+      }
+      if (teammateActionsUsed >= MAX_TEAMMATE_ACTIONS_PER_TURN) {
+        return JSON.stringify(
+          makeError(
+            "BLOCKED",
+            `Your teammates have no helper capacity left this turn (${MAX_TEAMMATE_ACTIONS_PER_TURN} actions used) — finish the remaining work yourself.`,
+          ),
+        );
+      }
+      askCount += 1;
+
       // The ask itself is the sender's action.
       used += 1;
       actionsUsed += 1;
@@ -329,6 +369,7 @@ export async function runClaudeTurn(opts: RunTurnOptions): Promise<TurnOutcome> 
       });
       addUsage(usage, nested.usage);
       actionsUsed += nested.actionsUsed;
+      teammateActionsUsed += nested.actionsUsed;
 
       safeStep(opts.onStep, {
         tool: "ask_robot",
@@ -350,6 +391,7 @@ export async function runClaudeTurn(opts: RunTurnOptions): Promise<TurnOutcome> 
           robot: target.name,
           reply: nested.reply,
           actions_used_by_robot: nested.actionsUsed,
+          teammate_actions_left: Math.max(0, MAX_TEAMMATE_ACTIONS_PER_TURN - teammateActionsUsed),
         }),
       );
     };

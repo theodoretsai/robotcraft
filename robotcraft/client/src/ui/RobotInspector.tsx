@@ -53,14 +53,19 @@ function fmtArgs(tool: string, args: Record<string, unknown>): string {
 /** Left-side inspector for the currently selected robot. */
 export function RobotInspector() {
   const robot = useStore((s) => (s.selectedRobotId ? s.robots[s.selectedRobotId] : undefined));
+  const robots = useStore((s) => s.robots);
   const steps = useStore((s) => s.steps);
   const robotId = robot?.id;
 
-  // `steps` holds the latest turn's steps; keep the last 10 for this robot, newest at the bottom.
-  const robotSteps = useMemo(
-    () => (robotId ? steps.filter((st) => st.robotId === robotId).slice(-10) : []),
-    [steps, robotId],
-  );
+  // `steps` holds the latest turn's steps from every robot that acted in it
+  // (including teammates helping via ask_robot). Show the whole team's live
+  // feed — newest at the bottom — so delegation is visible as it happens.
+  const robotSteps = useMemo(() => steps.slice(-14), [steps]);
+  const teamTurn = useMemo(() => {
+    const ids = new Set(steps.map((st) => st.robotId));
+    if (ids.size > 1) return true;
+    return robotId != null && ids.size === 1 && !ids.has(robotId);
+  }, [steps, robotId]);
 
   const items = useMemo(() => {
     const inv = robot?.inventory;
@@ -153,7 +158,7 @@ export function RobotInspector() {
       </div>
 
       <div className="inspector-section">
-        <div className="section-label">Activity</div>
+        <div className="section-label">{teamTurn ? "Team activity (this turn)" : "Activity"}</div>
         {robotSteps.length === 0 ? (
           <div className="muted-empty">(no actions yet)</div>
         ) : (
@@ -161,6 +166,7 @@ export function RobotInspector() {
             {robotSteps.map((st) => {
               const args = fmtArgs(st.tool, st.args);
               const summary = st.summary.replace(/\s+/g, " ").trim();
+              const actor = robots[st.robotId];
               return (
                 <div key={st.id} className={`step-row ${st.ok ? "ok" : "fail"}`}>
                   <span className="step-icon" aria-hidden="true">
@@ -168,6 +174,14 @@ export function RobotInspector() {
                   </span>
                   <div className="step-body">
                     <div className="step-line">
+                      {(teamTurn || st.robotId !== robotId) && (
+                        <span
+                          className="step-actor"
+                          style={{ color: actor?.color ?? "#9aa3ad" }}
+                        >
+                          {actor?.name ?? st.robotId}
+                        </span>
+                      )}
                       <span className="step-tool">{st.tool}</span>
                       {args && <span className="step-args">{args}</span>}
                     </div>

@@ -24,6 +24,10 @@ export const SAY_MAX_LEN = 200;
 export const ASK_MESSAGE_MAX_LEN = 300;
 /** Action budget a robot gets when a teammate asks it for help via `ask_robot`. */
 export const ASK_ROBOT_BUDGET = 30;
+/** Max ask_robot requests a robot may make in a single turn. */
+export const MAX_ASKS_PER_TURN = 6;
+/** Max total actions teammates may spend across all ask_robot requests in one turn. */
+export const MAX_TEAMMATE_ACTIONS_PER_TURN = 50;
 export const CHAT_MAX_LEN = 1000;
 
 /** Max horizontal speed the server accepts for a player_state report (sprint 5.6 + slack). */

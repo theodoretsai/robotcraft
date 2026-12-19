@@ -10,6 +10,8 @@
 import {
   ASK_MESSAGE_MAX_LEN,
   ASK_ROBOT_BUDGET,
+  MAX_ASKS_PER_TURN,
+  MAX_TEAMMATE_ACTIONS_PER_TURN,
   AIR,
   BLOCKS,
   ITEMS,
@@ -85,7 +87,7 @@ export function buildSystemPrompt(): string {
     "- `place(x, y, z, block)` places one matching item from your inventory into an air cell. The cell must be within reach, face-adjacent (sharing a face) to at least one existing non-air block, and not inside any robot or the player. It consumes one item. You cannot place floating blocks.",
     "- `craft(recipe, count)` consumes the recipe inputs and adds the outputs to your inventory; it costs one action regardless of count.",
     `- \`say(text)\` sends a short chat message (max ${SAY_MAX_LEN} characters) to the player and other robots.`,
-    `- \`ask_robot(robot, message)\` talks to a teammate robot: you send it a message (max ${ASK_MESSAGE_MAX_LEN} characters) and it runs its own short turn — up to ${ASK_ROBOT_BUDGET} actions in the same world — then returns its reply. Use the teammate's name from the TEAMMATES line (e.g. "Bolt") or its id (e.g. "robot_2"). Costs 1 of your actions; your teammate's actions are counted in the turn total but do not reduce your own budget further. Use it to split big jobs (have a teammate gather wood while you build), to delegate a sub-task you do not need to watch, or to ask what a teammate sees. A robot that was asked for help cannot ask other robots. The whole exchange is shown to the player in chat.`,
+    `- \`ask_robot(robot, message)\` talks to a teammate robot: you send it a message (max ${ASK_MESSAGE_MAX_LEN} characters) and it runs its own short turn — up to ${ASK_ROBOT_BUDGET} actions in the same world — then returns its reply. Use the teammate's name from the TEAMMATES line (e.g. "Bolt") or its id (e.g. "robot_2"). Costs 1 of your actions; your teammate's actions are counted in the turn total but do not reduce your own budget further. Use it to split big jobs (have a teammate gather wood while you build), to delegate a sub-task you do not need to watch, or to ask what a teammate sees. A robot that was asked for help cannot ask other robots. Limits per turn: at most ${MAX_ASKS_PER_TURN} teammate requests, and your teammates together can perform at most ${MAX_TEAMMATE_ACTIONS_PER_TURN} actions — keep requests focused and specific. The whole exchange is shown to the player in chat.`,
     "- Costs: `observe` and `inventory` are free (0 actions). Every successful state-changing action (`move_to`, `mine`, `place`, `craft`, `say`, `ask_robot`) costs 1 action. Failed calls cost 0 actions.",
     '- Tool results are compact JSON: success is {"ok":true,"cost":0|1,"data":{...}}; failure is {"ok":false,"cost":0,"error":{"code":"...","message":"..."}}. Error codes include OUT_OF_REACH, NOT_ADJACENT, BLOCKED, NO_ITEM, TOO_HARD, UNBREAKABLE, TARGET_OCCUPIED, UNREACHABLE, BAD_ARGUMENT and BUDGET_EXHAUSTED. A failed call is normal feedback: read the message and adjust.',
     "- Observations show a top-down map of the surface around you. Each map cell is `<letter>@<y>`: the letter of the topmost non-leaf block in that column and its height y; `@` marks your own column. A trailing `*` means tree leaves hang above that cell, so the block shown is what lies beneath the canopy (a tree trunk appears as `L@<y>*`; stand in a neighboring column at ground level to mine it). The legend lists the letters that appear. ROBOTS lists nearby robots; PLAYERS lists nearby human players with their position and what they are doing.",

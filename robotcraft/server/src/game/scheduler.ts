@@ -21,6 +21,9 @@ import type { Store } from "../db/store.ts";
 /** SchedulerDeps with the store refined to the concrete Store class. */
 export type SchedulerOptions = Omit<SchedulerDeps, "store"> & { store: Store };
 
+const BILLING_PAUSED_MESSAGE =
+  "Robot turns are paused: the Claude API account is out of credit (402 Insufficient Balance). Top up the API account or set ANTHROPIC_API_KEY and restart the server. You can still walk around and build.";
+
 export type EnqueueResult =
   | { ok: true; item: QueuedTurn }
   | { ok: false; error: string };
@@ -58,6 +61,7 @@ export class Scheduler {
   private readonly queue: QueuedTurn[] = [];
   private active: ActiveTurn | null = null;
   private activeAbort: AbortController | null = null;
+  private billingPaused = false;
   private inflight: Promise<void> | null = null;
   private stopped = false;
   private counter = 0;
@@ -80,6 +84,9 @@ export class Scheduler {
     const robot = this.world.getRobot(robotId);
     if (!robot) {
       return { ok: false, error: `Unknown robot "${robotId}".` };
+    }
+    if (this.billingPaused) {
+      return { ok: false, error: BILLING_PAUSED_MESSAGE };
     }
 
     const text = typeof prompt === "string" ? prompt.trim() : "";
@@ -340,6 +347,17 @@ export class Scheduler {
           text: reply,
           turnId,
         });
+        if (error === "billing_error" || error === "api_error_402") {
+          if (!this.billingPaused) {
+            this.billingPaused = true;
+            this.emit({
+              type: "chat",
+              from: { kind: "system", id: "system", name: "System" },
+              text: BILLING_PAUSED_MESSAGE,
+              turnId,
+            });
+          }
+        }
 
         console.log(
           `[turn] robot=${robotId} actions=${actionsUsed} error=${error ?? "none"} in=${usage.inputTokens} out=${usage.outputTokens} cacheRead=${usage.cacheReadTokens} ms=${ms}`,
