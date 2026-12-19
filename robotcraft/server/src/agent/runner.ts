@@ -31,8 +31,27 @@ import type {
   TurnOutcome,
 } from "../contracts.ts";
 import { callClaude, createAnthropicClient } from "./claude.ts";
+import {
+  DEFAULT_LOCAL_MODELS_BASE_URL,
+  DEFAULT_LOCAL_MODELS_MAX_TOKENS,
+  DEFAULT_LOCAL_MODELS_MODEL,
+  DEFAULT_LOCAL_MODELS_TEMPERATURE,
+  LocalModelsApiError,
+  LocalModelsConnectionError,
+  buildPromptModeToolsAddendum,
+  callLocalModel,
+  createLocalModelsClient,
+  isToolsUnsupportedError,
+} from "./localModels.ts";
+import type { LocalModelsClient, OpenAiMessage } from "./localModels.ts";
 import { buildFirstUserMessage, buildSystemPrompt } from "./prompt.ts";
-import { summarizeToolResult, toAnthropicTools, toolResultBlock } from "./tools.ts";
+import {
+  buildLocalFirstUserMessage,
+  buildLocalSystemPrompt,
+  computeCraftableHints,
+  extractNearbyResourceHints,
+} from "./skillset.ts";
+import { summarizeToolResult, toAnthropicTools, toOpenAiTools, toolResultBlock } from "./tools.ts";
 
 const BUDGET_EXHAUSTED_RESULT = JSON.stringify(
   makeError("BUDGET_EXHAUSTED", "Action budget exhausted; no more actions this turn."),
@@ -530,5 +549,535 @@ export async function runFakeTurnDispatch(opts: RunTurnOptions): Promise<TurnOut
   }
 }
 
-export const runTurn: RunTurnFn = (opts) =>
-  opts.brain === "fake" ? runFakeTurnDispatch(opts) : runClaudeTurn(opts);
+function isAbortError(err: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted) return true;
+  const e = err as { name?: unknown } | null | undefined;
+  return e?.name === "AbortError";
+}
+
+/**
+ * Cache of `baseUrl|model` keys known not to support Ollama's native `tools`
+ * API (HTTP 400 "does not support tools"), so subsequent turns skip the probe
+ * and go straight to prompt-mode `<tool_call>` execution.
+ */
+const promptModeModelCache = new Set<string>();
+
+/** Clear the cached prompt-mode model set (used by unit tests). */
+export function clearPromptModeModelCache(): void {
+  promptModeModelCache.clear();
+}
+
+function classifyLocalError(err: unknown, baseUrl: string, model: string): ErrorInfo {
+  if (err instanceof LocalModelsConnectionError) {
+    return {
+      reply: `Could not reach the local-models server at ${err.baseUrl || baseUrl}. Start Ollama, vLLM, or llama-server (or run with BRAIN=fake) and try again.`,
+      error: "connection_error",
+      log: true,
+    };
+  }
+  if (err instanceof LocalModelsApiError) {
+    if (err.status === 429) {
+      return {
+        reply: "I'm rate limited right now — try again in a moment.",
+        error: "rate_limited",
+        log: false,
+      };
+    }
+    if (err.status === 404 || /model\s+['"]?.+['"]?\s+not\s+found/i.test(err.message)) {
+      return {
+        reply: `Local model "${model}" was not found at ${baseUrl}. Pick or pull it in the top-right model menu (or run \`ollama pull ${model}\` / set LOCAL_MODELS_MODEL) and try again.`,
+        error: "model_not_found",
+        log: true,
+      };
+    }
+    return {
+      reply: `My local-models brain call failed (${model}): ${err.message}`,
+      error: `api_error_${err.status}`,
+      log: true,
+    };
+  }
+  return {
+    reply: "Something went wrong during my turn.",
+    error: "internal_error",
+    log: true,
+  };
+}
+
+function stableCallKey(toolName: string, args: Record<string, unknown>): string {
+  const entries = Object.keys(args)
+    .sort()
+    .map((k) => `${JSON.stringify(k)}:${JSON.stringify(args[k])}`);
+  return `${toolName}:{${entries.join(",")}}`;
+}
+
+function appendRepeatHint(rawToolResult: string): string {
+  const hint =
+    "You repeated the exact same failed call. Do not retry it unchanged: change coordinates or tool, call observe(4) to re-check surroundings, or stop and explain why.";
+  try {
+    const parsed = JSON.parse(rawToolResult);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && parsed.error && typeof parsed.error === "object") {
+      return JSON.stringify({
+        ...parsed,
+        error: {
+          ...parsed.error,
+          hint,
+        },
+      });
+    }
+  } catch {
+    /* fall through */
+  }
+  return `${rawToolResult}\nNOTE: ${hint}`;
+}
+
+const MAX_TOKENS_RECOVERY_PROMPT =
+  "Your reasoning hit the token limit before producing a tool call or final answer. Respond concisely now: either invoke the next tool directly or give a 1-2 sentence summary.";
+
+const MAX_CONSECUTIVE_ZERO_PROGRESS_CALLS = 10;
+
+function enrichLocalToolResult(
+  toolName: string,
+  text: string,
+  robot: { x: number; y: number; z: number; inventory: Record<string, number> } | undefined,
+): string {
+  if (!robot) return text;
+  if (toolName === "observe") {
+    const hints = extractNearbyResourceHints(text, robot);
+    if (hints.length > 0 && !text.includes("VISIBLE TARGETS:")) {
+      return `${text}\nVISIBLE TARGETS: ${hints.join(" | ")}`;
+    }
+    return text;
+  }
+  if (toolName === "inventory") {
+    const craftable = computeCraftableHints(robot.inventory ?? {});
+    if (craftable.length === 0) return text;
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && typeof parsed === "object" && parsed.ok === true && parsed.data && typeof parsed.data === "object") {
+        return JSON.stringify({
+          ...parsed,
+          data: {
+            ...parsed.data,
+            craftable_now: craftable,
+          },
+        });
+      }
+    } catch {
+      /* ignore non-JSON */
+    }
+  }
+  return text;
+}
+
+/**
+ * Run one local open-weight robot turn over Ollama (or any OpenAI-compatible
+ * `/chat/completions` endpoint: vLLM, llama-server, LM Studio), using the
+ * compact skillset and tactical context from `skillset.ts`.
+ *
+ * Works with ANY open-source model retrievable through Ollama:
+ * - Uses native OpenAI `tools` when supported by the model.
+ * - Automatically falls back to `<tool_call>` prompt-mode when Ollama reports
+ *   that a model does not support native `tools` (e.g. gemma2, llama3, deepseek-r1).
+ */
+export async function runLocalModelTurn(opts: RunTurnOptions): Promise<TurnOutcome> {
+  const { world, robotId, budget, config } = opts;
+  const srcCfg = config.localModels;
+  const localCfg = {
+    baseUrl: srcCfg?.baseUrl || DEFAULT_LOCAL_MODELS_BASE_URL,
+    model: srcCfg?.model || config.model || DEFAULT_LOCAL_MODELS_MODEL,
+    apiKey: srcCfg?.apiKey || "",
+    temperature: srcCfg?.temperature ?? DEFAULT_LOCAL_MODELS_TEMPERATURE,
+    maxTokens: srcCfg?.maxTokens ?? DEFAULT_LOCAL_MODELS_MAX_TOKENS,
+    timeoutMs: srcCfg?.timeoutMs,
+    numCtx: srcCfg?.numCtx,
+    reasoningEffort: srcCfg?.reasoningEffort,
+  };
+
+  const usage: TokenUsage = zeroUsage();
+  let actionsUsed = 0;
+  let mcp: McpSession | null = opts.mcp ?? null;
+
+  const endTurn = (reply: string, error?: string): TurnOutcome => {
+    const clean = reply.trim() || "Done.";
+    const outcome: TurnOutcome = { reply: clean, actionsUsed, usage };
+    if (error !== undefined) outcome.error = error;
+    return outcome;
+  };
+
+  const onThinking = opts.onThinking
+    ? () => {
+        try {
+          opts.onThinking?.();
+        } catch (err) {
+          console.error("[runner] onThinking hook failed:", err);
+        }
+      }
+    : undefined;
+
+  try {
+    const robot = world.getRobot(robotId);
+    if (!robot) {
+      return { reply: "Unknown robot.", actionsUsed: 0, usage, error: "unknown robot" };
+    }
+
+    const session: McpSession =
+      mcp ??
+      (opts.mcpFactory ? await opts.mcpFactory(robotId) : await openMcpSession(robotId, world));
+    mcp = session;
+
+    const depth = typeof opts.depth === "number" && opts.depth > 0 ? opts.depth : 0;
+    const listedTools = await session.listTools();
+    const tools = toOpenAiTools(
+      depth === 0 ? listedTools : listedTools.filter((t) => t.name !== "ask_robot"),
+    );
+    const observation = world.observeText(robotId, OBSERVE_DEFAULT_RADIUS);
+    const baseSystemPrompt = buildLocalSystemPrompt(world.size);
+    const cacheKey = `${localCfg.baseUrl}|${localCfg.model}`;
+    const hasInjectedClient = Boolean(opts.localModelsClient);
+    let promptMode = !hasInjectedClient && promptModeModelCache.has(cacheKey);
+    const systemMessage: OpenAiMessage = {
+      role: "system",
+      content: promptMode ? baseSystemPrompt + buildPromptModeToolsAddendum(tools) : baseSystemPrompt,
+    };
+
+    const messages: OpenAiMessage[] = [
+      systemMessage,
+      {
+        role: "user",
+        content: buildLocalFirstUserMessage({
+          robot,
+          prompt: opts.prompt,
+          budget,
+          turnNumber: opts.turnNumber,
+          recentEvents: Array.isArray(opts.recentEvents) ? opts.recentEvents : [],
+          observation,
+          teammates: world
+            .getRobots()
+            .filter((r) => r.id !== robotId)
+            .map((r) => ({ id: r.id, name: r.name })),
+        }),
+      },
+    ];
+
+    const client: LocalModelsClient =
+      (opts.localModelsClient as LocalModelsClient | undefined) ??
+      createLocalModelsClient({
+        baseUrl: localCfg.baseUrl,
+        apiKey: localCfg.apiKey,
+        timeoutMs: localCfg.timeoutMs,
+      });
+
+    const maxLlmCalls = 2 * budget + 4;
+    let llmCalls = 0;
+    let used = 0;
+    let askCount = 0;
+    let teammateActionsUsed = 0;
+    let maxTokensRecoveries = 0;
+    let consecutiveZeroProgressCalls = 0;
+    const failCountsByKey = new Map<string, number>();
+
+    const ask = async (toolChoice?: "auto" | "none") => {
+      try {
+        return await callLocalModel({
+          client,
+          model: localCfg.model,
+          messages,
+          tools,
+          toolChoice,
+          promptModeTools: promptMode,
+          temperature: localCfg.temperature,
+          maxTokens: localCfg.maxTokens,
+          numCtx: localCfg.numCtx,
+          reasoningEffort: localCfg.reasoningEffort,
+          signal: opts.signal,
+          onThinking,
+        });
+      } catch (err) {
+        if (!promptMode && toolChoice !== "none" && isToolsUnsupportedError(err)) {
+          promptMode = true;
+          if (!hasInjectedClient) promptModeModelCache.add(cacheKey);
+          systemMessage.content = baseSystemPrompt + buildPromptModeToolsAddendum(tools);
+          console.log(
+            `[local-models] Model "${localCfg.model}" does not support native tools API — switched to <tool_call> prompt mode.`,
+          );
+          return await callLocalModel({
+            client,
+            model: localCfg.model,
+            messages,
+            tools,
+            toolChoice,
+            promptModeTools: true,
+            temperature: localCfg.temperature,
+            maxTokens: localCfg.maxTokens,
+            numCtx: localCfg.numCtx,
+            reasoningEffort: localCfg.reasoningEffort,
+            signal: opts.signal,
+            onThinking,
+          });
+        }
+        throw err;
+      }
+    };
+
+    const runAskRobot = async (rawArgs: Record<string, unknown>): Promise<string> => {
+      const parsed = parseToolArgs("ask_robot", rawArgs);
+      if (!parsed.ok) return JSON.stringify(makeError("BAD_ARGUMENT", parsed.message));
+      const targetArg = String(parsed.args.robot ?? "").trim();
+      const message = String(parsed.args.message ?? "").trim();
+
+      if (depth > 0) {
+        return JSON.stringify(
+          makeError(
+            "BAD_ARGUMENT",
+            "You were asked for help by a teammate, so you cannot ask other robots right now — do the work yourself.",
+          ),
+        );
+      }
+
+      const teammates = world.getRobots().filter((r) => r.id !== robotId);
+      const key = targetArg.toLowerCase();
+      const target = teammates.find((r) => r.name.toLowerCase() === key || r.id.toLowerCase() === key);
+      if (!target) {
+        const names = teammates.map((r) => `${r.name} (${r.id})`).join(", ") || "(none)";
+        return JSON.stringify(
+          makeError("BAD_ARGUMENT", `No teammate named "${targetArg}". Teammates: ${names}.`),
+        );
+      }
+
+      if (askCount >= MAX_ASKS_PER_TURN) {
+        return JSON.stringify(
+          makeError(
+            "BLOCKED",
+            `You already asked teammates ${MAX_ASKS_PER_TURN} times this turn — finish the remaining work yourself.`,
+          ),
+        );
+      }
+      if (teammateActionsUsed >= MAX_TEAMMATE_ACTIONS_PER_TURN) {
+        return JSON.stringify(
+          makeError(
+            "BLOCKED",
+            `Your teammates have no helper capacity left this turn (${MAX_TEAMMATE_ACTIONS_PER_TURN} actions used) — finish the remaining work yourself.`,
+          ),
+        );
+      }
+      askCount += 1;
+
+      used += 1;
+      actionsUsed += 1;
+      const senderName = robot?.name ?? robotId;
+      safeStep(opts.onStep, {
+        tool: "ask_robot",
+        args: rawArgs,
+        ok: true,
+        cost: 1,
+        summary: `asked ${target.name}: "${truncate(message, 80)}"`,
+        robotId,
+        chatLines: [{ robotId, to: target.name, text: message }],
+      });
+      await abortableSleep(stepPauseMs({ tool: "ask_robot", ok: true }) * paceScaleOf(opts), opts.signal);
+      if (opts.signal?.aborted) {
+        return JSON.stringify(makeError("BAD_ARGUMENT", "Turn cancelled."));
+      }
+
+      const nested = await runLocalModelTurn({
+        ...opts,
+        robotId: target.id,
+        prompt: `Your teammate ${senderName} asks: ${message}\n(You are helping a teammate right now: you cannot ask other robots this turn — do the work yourself and end with a short reply to ${senderName}.)`,
+        turnId: `${opts.turnId}:ask:${target.id}`,
+        budget: ASK_ROBOT_BUDGET,
+        depth: depth + 1,
+        recentEvents: [],
+        mcp: undefined,
+        mcpFactory: opts.mcpFactory,
+        onStep: (s) => safeStep(opts.onStep, { ...s, robotId: s.robotId ?? target.id }),
+      });
+      addUsage(usage, nested.usage);
+      actionsUsed += nested.actionsUsed;
+      teammateActionsUsed += nested.actionsUsed;
+
+      safeStep(opts.onStep, {
+        tool: "ask_robot",
+        args: rawArgs,
+        ok: !nested.error,
+        cost: 0,
+        summary: `${target.name} replied: "${truncate(nested.reply, 80)}"`,
+        robotId: target.id,
+        chatLines: [{ robotId: target.id, to: senderName, text: nested.reply }],
+      });
+
+      if (nested.error) {
+        return JSON.stringify(
+          makeError("UNREACHABLE", `${target.name} could not complete the request (${nested.error}): ${nested.reply}`),
+        );
+      }
+      return JSON.stringify(
+        makeOk(1, {
+          robot: target.name,
+          reply: nested.reply,
+          actions_used_by_robot: nested.actionsUsed,
+          teammate_actions_left: Math.max(0, MAX_TEAMMATE_ACTIONS_PER_TURN - teammateActionsUsed),
+        }),
+      );
+    };
+
+    while (true) {
+      if (opts.signal?.aborted) return endTurn("Turn cancelled.");
+
+      llmCalls++;
+      const resp = await ask();
+      addUsage(usage, resp.usage);
+
+      messages.push(resp.assistantMessage);
+
+      if (resp.toolCalls.length === 0) {
+        // One-shot recovery if a thinking model ran out of output room before emitting a tool call or reply.
+        if (
+          resp.stopReason === "max_tokens" &&
+          !resp.text &&
+          maxTokensRecoveries < 1 &&
+          llmCalls < maxLlmCalls
+        ) {
+          maxTokensRecoveries += 1;
+          messages.push({ role: "user", content: MAX_TOKENS_RECOVERY_PROMPT });
+          continue;
+        }
+        return endTurn(resp.text || emptyReplyFallback(resp.stopReason, used, budget));
+      }
+
+      const usedBeforeStep = used;
+      const promptModeResults: string[] = [];
+
+      const recordToolResult = (toolCallId: string, toolName: string, content: string): void => {
+        if (promptMode) {
+          promptModeResults.push(`TOOL RESULT [${toolName}]: ${content}`);
+        } else {
+          messages.push({
+            role: "tool",
+            tool_call_id: toolCallId,
+            name: toolName,
+            content,
+          });
+        }
+      };
+
+      for (const tc of resp.toolCalls) {
+        if (used >= budget) {
+          recordToolResult(tc.id, tc.name, BUDGET_EXHAUSTED_RESULT);
+          continue;
+        }
+
+        if (tc.parseError) {
+          const errText = JSON.stringify(makeError("BAD_ARGUMENT", tc.parseError));
+          safeStep(opts.onStep, {
+            tool: tc.name,
+            args: {},
+            ok: false,
+            cost: 0,
+            summary: `failed: BAD_ARGUMENT - ${tc.parseError}`,
+          });
+          recordToolResult(tc.id, tc.name, errText);
+          continue;
+        }
+
+        if (tc.name === "ask_robot") {
+          const text = await runAskRobot(tc.args);
+          recordToolResult(tc.id, tc.name, text);
+          continue;
+        }
+
+        const r = await session.callTool(tc.name, tc.args);
+        let text = typeof r?.text === "string" ? r.text : "";
+        const s = summarizeToolResult(tc.name, tc.args, text);
+        if (s.cost > 0) used += s.cost;
+        actionsUsed += s.cost;
+
+        if (!s.ok) {
+          const failKey = stableCallKey(tc.name, tc.args);
+          const count = (failCountsByKey.get(failKey) ?? 0) + 1;
+          failCountsByKey.set(failKey, count);
+          if (count >= 2) {
+            text = appendRepeatHint(text);
+          }
+        } else {
+          text = enrichLocalToolResult(tc.name, text, world.getRobot(robotId) ?? robot);
+        }
+
+        const step: StepEvent = {
+          tool: tc.name,
+          args: tc.args,
+          ok: s.ok,
+          cost: s.cost,
+          summary: s.summary,
+        };
+        if (s.chat !== undefined) step.chat = s.chat;
+        safeStep(opts.onStep, step);
+
+        await abortableSleep(stepPauseMs(step) * paceScaleOf(opts), opts.signal);
+        recordToolResult(tc.id, tc.name, text);
+        if (opts.signal?.aborted) {
+          if (promptMode && promptModeResults.length > 0) {
+            messages.push({ role: "user", content: promptModeResults.join("\n") });
+          }
+          return endTurn("Turn cancelled.");
+        }
+      }
+
+      if (used > usedBeforeStep) {
+        consecutiveZeroProgressCalls = 0;
+      } else {
+        consecutiveZeroProgressCalls += 1;
+      }
+
+      const mustStop =
+        used >= budget ||
+        llmCalls >= maxLlmCalls ||
+        consecutiveZeroProgressCalls >= MAX_CONSECUTIVE_ZERO_PROGRESS_CALLS;
+
+      if (mustStop) {
+        if (opts.signal?.aborted) return endTurn("Turn cancelled.");
+        const stopReasonPrompt =
+          used >= budget
+            ? SUMMARY_PROMPT
+            : "You have made several consecutive calls without progress. Stop calling tools and explain briefly what you did or what blocked you in one or two sentences.";
+        if (promptMode) {
+          // Keep strict user/assistant alternation by folding the summary prompt into the tool-results user turn.
+          const combined =
+            promptModeResults.length > 0
+              ? `${promptModeResults.join("\n")}\n\n${stopReasonPrompt}`
+              : stopReasonPrompt;
+          messages.push({ role: "user", content: combined });
+        } else {
+          messages.push({ role: "user", content: stopReasonPrompt });
+        }
+        const final = await ask("none");
+        addUsage(usage, final.usage);
+        return endTurn(final.text || `I used ${used} of ${budget} actions this turn.`);
+      }
+
+      if (promptMode && promptModeResults.length > 0) {
+        messages.push({ role: "user", content: promptModeResults.join("\n") });
+      }
+    }
+  } catch (err) {
+    if (isAbortError(err, opts.signal)) {
+      return endTurn("Turn cancelled.");
+    }
+    const info = classifyLocalError(err, localCfg.baseUrl, localCfg.model);
+    if (info.log) console.error("[runner] local turn failed:", err);
+    return endTurn(info.reply, info.error);
+  } finally {
+    if (mcp) {
+      try {
+        await mcp.close();
+      } catch (err) {
+        console.warn("[runner] failed to close MCP session:", err);
+      }
+    }
+  }
+}
+
+export const runTurn: RunTurnFn = (opts) => {
+  if (opts.brain === "fake") return runFakeTurnDispatch(opts);
+  if (opts.brain === "local-models") return runLocalModelTurn(opts);
+  return runClaudeTurn(opts);
+};

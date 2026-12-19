@@ -72,6 +72,26 @@ export type TurnMessage =
       error?: string;
     };
 
+export interface LocalModelEntry {
+  name: string;
+  sizeBytes?: number;
+  parameterSize?: string;
+  quantization?: string;
+}
+
+export interface BrainStatus {
+  brain: "local-models" | "claude" | "fake";
+  model: string;
+  baseUrl?: string;
+  reachable: boolean;
+  models: LocalModelEntry[];
+  pulling?: {
+    model: string;
+    status: string;
+    percent?: number;
+  } | null;
+}
+
 export type ServerMessage =
   | {
       type: "snapshot";
@@ -84,18 +104,22 @@ export type ServerMessage =
       queue: QueuedTurn[];
       turnCap: number;
       activeTurn: { turnId: string; robotId: string; prompt: string } | null;
+      brain?: BrainStatus;
     }
   | { type: "delta"; rev: number; changes: Delta[] }
   | { type: "chat"; from: ChatFrom; text: string; turnId?: string; /** Robot name a player prompt was addressed to. */ to?: string }
   | TurnMessage
   | { type: "queue"; items: QueuedTurn[] }
-  | { type: "build_reject"; reason: string; action?: "place" | "break" };
+  | { type: "build_reject"; reason: string; action?: "place" | "break" }
+  | { type: "brain_status"; status: BrainStatus };
 
 export type ClientMessage =
   | { type: "prompt"; robotId: string; text: string }
   | { type: "player_state"; x: number; y: number; z: number; yaw: number; pitch: number }
   | { type: "build_place"; x: number; y: number; z: number; block: string }
-  | { type: "build_break"; x: number; y: number; z: number };
+  | { type: "build_break"; x: number; y: number; z: number }
+  | { type: "model_list" }
+  | { type: "model_set"; model: string };
 
 export const WS_PORT = 8787;
 

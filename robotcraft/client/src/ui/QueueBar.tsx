@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useStore } from "../state/store.ts";
+import { ModelPicker } from "./ModelPicker.tsx";
 
 function truncate(s: string, max: number): string {
   const clean = s.replace(/\s+/g, " ").trim();
@@ -37,6 +38,7 @@ export function QueueBar() {
         {connLabel}
       </span>
       <span className="chip rev-chip">rev {rev}</span>
+      <ModelPicker />
 
       {activeTurn && (
         <span

@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "concurrently -k -n server,client -c cyan,magenta \"npm run dev -w server\" \"npm run dev -w client\"",
     "dev:fake": "BRAIN=fake npm run dev",
+    "dev:claude": "BRAIN=claude npm run dev",
     "dev:server": "npm run dev -w server",
     "dev:client": "npm run dev -w client",
     "build": "npm run build -w client",

@@ -9,7 +9,7 @@
  */
 import zlib from "node:zlib";
 import { WebSocketServer, WebSocket, type RawData } from "ws";
-import type { Delta, ServerMessage } from "shared";
+import type { BrainStatus, Delta, ServerMessage } from "shared";
 import type { Config, IWorldSim } from "../contracts.ts";
 import type { Scheduler } from "./scheduler.ts";
 
@@ -18,6 +18,9 @@ export interface GatewayDeps {
   scheduler: Scheduler;
   config: Config;
   onPlayerEvent?: (kind: string, payload: Record<string, unknown>) => void;
+  getBrainStatus?: () => BrainStatus;
+  onListModels?: () => Promise<void>;
+  onSelectModel?: (model: string) => Promise<{ ok: true } | { ok: false; error: string }>;
 }
 
 export interface Gateway {
@@ -99,6 +102,7 @@ export function startGateway(deps: GatewayDeps): Gateway {
   const sendSnapshot = (ws: WebSocket): void => {
     const save = world.serialize();
     const blocksB64 = zlib.deflateSync(Buffer.from(save.blocks)).toString("base64");
+    const brain = deps.getBrainStatus?.();
     sendTo(ws, {
       type: "snapshot",
       rev: save.rev,
@@ -109,6 +113,7 @@ export function startGateway(deps: GatewayDeps): Gateway {
       queue: scheduler.getQueue(),
       turnCap: config.actionsPerTurn,
       activeTurn: scheduler.getActive(),
+      ...(brain ? { brain } : {}),
     });
   };
 
@@ -181,6 +186,36 @@ export function startGateway(deps: GatewayDeps): Gateway {
     });
   };
 
+  const handleModelList = (): void => {
+    if (!deps.onListModels) return;
+    void deps.onListModels().catch((err) => {
+      console.error("[gateway] onListModels failed:", err);
+    });
+  };
+
+  const handleModelSet = (ws: WebSocket, msg: Record<string, unknown>): void => {
+    const raw = typeof msg.model === "string" ? msg.model.trim() : "";
+    if (!raw || raw.length > 120 || !/^[a-zA-Z0-9._:/-]+$/.test(raw)) {
+      sendTo(ws, { type: "chat", from: { ...SYSTEM_FROM }, text: "Invalid Ollama model name." });
+      return;
+    }
+    if (!deps.onSelectModel) {
+      sendTo(ws, { type: "chat", from: { ...SYSTEM_FROM }, text: "Model switching is not enabled." });
+      return;
+    }
+    void deps
+      .onSelectModel(raw)
+      .then((res) => {
+        if (!res.ok) {
+          sendTo(ws, { type: "chat", from: { ...SYSTEM_FROM }, text: res.error });
+        }
+      })
+      .catch((err) => {
+        console.error("[gateway] onSelectModel failed:", err);
+        sendTo(ws, { type: "chat", from: { ...SYSTEM_FROM }, text: "Failed to switch model." });
+      });
+  };
+
   const handleMessage = (ws: WebSocket, raw: RawData): void => {
     let parsed: unknown;
     try {
@@ -202,6 +237,12 @@ export function startGateway(deps: GatewayDeps): Gateway {
         return;
       case "build_break":
         handleBuildBreak(ws, msg);
+        return;
+      case "model_list":
+        handleModelList();
+        return;
+      case "model_set":
+        handleModelSet(ws, msg);
         return;
       default:
         return; // unknown message type: ignore
