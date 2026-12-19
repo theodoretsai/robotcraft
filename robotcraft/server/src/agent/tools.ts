@@ -27,6 +27,29 @@ export function toAnthropicTools(tools: McpToolInfo[]): any[] {
   });
 }
 
+/**
+ * Convert MCP `tools/list` entries into OpenAI-compatible function tool
+ * definitions (used by local open-weight runtimes: Ollama, vLLM, llama-server, LM Studio).
+ */
+export function toOpenAiTools(tools: McpToolInfo[]): Array<{
+  type: "function";
+  function: {
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+  };
+}> {
+  const list = Array.isArray(tools) ? tools : [];
+  return list.map((t) => ({
+    type: "function",
+    function: {
+      name: t.name,
+      description: t.description,
+      parameters: t.inputSchema,
+    },
+  }));
+}
+
 export interface StepSummary {
   ok: boolean;
   cost: number;

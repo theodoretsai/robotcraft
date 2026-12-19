@@ -72,3 +72,11 @@ export function sendBuildPlace(x: number, y: number, z: number, block: string): 
 export function sendBuildBreak(x: number, y: number, z: number): boolean {
   return send({ type: "build_break", x, y, z });
 }
+
+export function sendModelList(): boolean {
+  return send({ type: "model_list" });
+}
+
+export function sendModelSet(model: string): boolean {
+  return send({ type: "model_set", model });
+}

@@ -105,13 +105,26 @@ export interface TurnOutcome {
   error?: string;
 }
 
+export type BrainKind = "local-models" | "claude" | "fake";
+
+export interface LocalModelsConfig {
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+  temperature: number;
+  maxTokens: number;
+  timeoutMs?: number;
+  numCtx?: number;
+  reasoningEffort?: "low" | "medium" | "high" | "max";
+}
+
 export interface RunTurnOptions {
   world: IWorldSim;
   robotId: string;
   prompt: string;
   turnId: string;
   budget: number;
-  brain: "claude" | "fake";
+  brain: BrainKind;
   recentEvents: string[];
   turnNumber: number;
   config: Config;
@@ -122,6 +135,8 @@ export interface RunTurnOptions {
   paceScale?: number;
   /** Test seam: inject a fake Anthropic client for runClaudeTurn. */
   claudeClient?: unknown;
+  /** Test seam: inject a fake OpenAI-compatible client for runLocalModelTurn. */
+  localModelsClient?: unknown;
   /** Test seam: inject an MCP session instead of opening the in-process one. */
   mcp?: McpSession;
   /** Test seam: factory for MCP sessions (used for nested ask_robot sessions). */
@@ -142,11 +157,13 @@ export interface Config {
   moveMaxSteps: number;
   maxRobots: number;
   dailyTurnCap: number;
-  brain: "claude" | "fake";
+  brain: BrainKind;
   dbPath: string;
   seed: number;
   saveIntervalMs: number;
-  /** True when brain was forced to fake because no credentials were found. */
+  /** Local open-weight model server settings (used when brain === "local-models"). */
+  localModels?: LocalModelsConfig;
+  /** True when brain was forced to fake because no Claude credentials were found. */
   brainAutoFake?: boolean;
 }
 

@@ -1,8 +1,8 @@
 # RobotCraft
 
-A 3D Minecraft-style browser game where you play a character on a voxel island **building and mining alongside robots whose brains are Claude, acting through MCP tools**. You talk to robots in plain language; they walk, mine, craft and build in turns — one MCP tool call is one action, and each prompt gives a robot a bounded budget of actions.
+A 3D Minecraft-style browser game where you play a character on a voxel island **building and mining alongside robots powered by local open-weight models via Ollama (or any OpenAI-compatible local runtime), acting through MCP tools**. You talk to robots in plain language; they walk, mine, craft and build in turns — one MCP tool call is one action, and each prompt gives a robot a bounded budget of actions.
 
-Design document: [`../docs/robotcraft-design.md`](../docs/robotcraft-design.md) · Cathedral map & blueprint design note: [`../docs/cathedral-map.md`](../docs/cathedral-map.md).
+Design document: [`../docs/robotcraft-design.md`](../docs/robotcraft-design.md) · Local models & RAM selection guide: [`../docs/local-models.md`](../docs/local-models.md) · Cathedral map & blueprint design note: [`../docs/cathedral-map.md`](../docs/cathedral-map.md).
 
 > **Cathedral map:** the save in `server/data/robotcraft.db` is currently a real-scale Gothic cathedral map (128 × 128 × 160, 1 block = 1 m, twin 78 m spires, crossing flèche, rose windows, walkable interior) built from a blueprint generator. `npm run dev` spawns you on the parvis facing the west front. Rebuild/reset it any time with `npm run map:cathedral` (backs up the previous save to `robotcraft.db.bak`); delete `server/data/robotcraft.db*` for a fresh default 128 × 48 × 128 world. `?hud=0&cam=x,y,z,yawDeg,pitchDeg` pins a spectator camera for screenshots and fly-throughs. See [`../docs/cathedral-map.md`](../docs/cathedral-map.md).
 
@@ -18,14 +18,32 @@ npm run dev
 
 Open **http://localhost:5173**. The server listens on `ws://localhost:8787`.
 
-### Robots: real Claude vs. scripted demo brain
+### Robots: local open-weight models (`BRAIN=local-models`) vs. scripted demo brain
 
-- **Claude brain (default when credentials exist).** The robot runner calls the Claude API (`claude-opus-5-5` by default) with streaming, adaptive thinking, strict tool definitions, prompt caching over the static system prompt + tools, and server-side refusal fallbacks. Credentials come from `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN`) or a profile created with `ant auth login`. If you have credentials and type a prompt, the robot thinks with Claude.
-- **Scripted demo brain (automatic fallback).** If no credentials are found, the server logs a notice and uses a deterministic scripted brain instead (`BRAIN=fake`): it drives the same in-process MCP tools through a fixed plan (observe → walk to the nearest tree → mine 3 logs → craft planks → place 2 planks). Force it anytime with `npm run dev:fake`. No API cost, no network.
+- **Local models brain (default, `BRAIN=local-models`).** Works with **any open-source model retrievable through Ollama** (or any OpenAI-compatible local server: vLLM, `llama-server`, LM Studio). See [`../docs/local-models.md`](../docs/local-models.md) for RAM-based model recommendations (8 GB to 96 GB+).
+  - Supports native OpenAI `tool_calls`, `<tool_call>` XML, Tekken `name[ARGS]{...}`, `[TOOL_CALLS]`, and an **automatic prompt-mode fallback** when a model does not support Ollama's native `tools` API (e.g., `gemma2`, `llama3`, `deepseek-r1`).
+  - Uses a compact, structured skillset and tactical context (`server/src/agent/skillset.ts`) to keep local models fast and accurate.
+  - **Live model switching & pulling in the HUD:** Click the `🧠` model chip in the top-right corner of the game to switch between installed models or pull any new Ollama model without restarting the server.
+- **Scripted demo brain (`BRAIN=fake`).** Deterministic offline brain driving the same in-process MCP tools through a fixed plan. Run anytime with `npm run dev:fake`.
+- **Optional Claude brain (`BRAIN=claude`).** Still supported if you set `BRAIN=claude` with `ANTHROPIC_API_KEY`.
 
 ```bash
-ANTHROPIC_API_KEY=sk-ant-... npm run dev     # real Claude brain
-npm run dev:fake                             # scripted demo brain
+# Default: local models via Ollama (http://localhost:11434/v1; auto-selects installed model or gemma4:26b)
+npm run dev
+
+# Pick any Ollama model on startup
+LOCAL_MODELS_MODEL=gemma4:26b npm run dev
+LOCAL_MODELS_MODEL=qwen3:30b npm run dev
+LOCAL_MODELS_MODEL=gemma2:latest npm run dev
+
+# Point at vLLM or llama-server
+LOCAL_MODELS_BASE_URL=http://localhost:8000/v1 LOCAL_MODELS_MODEL=<model-id> npm run dev
+
+# Scripted demo brain (no LLM server needed)
+npm run dev:fake
+
+# Optional Claude API brain
+ANTHROPIC_API_KEY=sk-ant-... npm run dev:claude
 ```
 
 ## Controls
@@ -63,7 +81,7 @@ robotcraft/
   server/src/
     world/         WorldSim (all rules), terrain gen, A* pathfinding, observation formatter
     mcp/           MCP server exposing the 7 tools (low-level SDK Server) + in-process transport
-    agent/         Claude runner loop, prompt builder, tool conversion, Claude client wrapper
+    agent/         local-models client (Ollama / OpenAI-compatible), compact skillset/context, Claude runner, prompt builder, tool conversion
     fake/          scripted demo brain (drives the real MCP tools)
     game/          turn scheduler (FIFO + budget + persistence) and WebSocket gateway
     db/            SQLite schema + store
@@ -82,9 +100,17 @@ robotcraft/
 | Variable | Default | Meaning |
 |---|---|---|
 | `PORT` | `8787` | WebSocket server port |
-| `BRAIN` | `claude` | `claude` or `fake` (auto-falls back to `fake` without credentials) |
-| `ROBOT_MODEL` | `claude-opus-5-5` | Anthropic model for robot turns |
-| `ROBOT_EFFORT` | `medium` | `low` / `medium` / `high` / `xhigh` / `max` |
+| `BRAIN` | `local-models` | `local-models` (any local Ollama / OpenAI-compatible model, default; aliases `local`/`ollama`), `fake`, or `claude` |
+| `LOCAL_MODELS_BASE_URL` | `http://localhost:11434/v1` | Local Ollama or OpenAI-compatible server URL (also checks `OLLAMA_BASE_URL`, `OLLAMA_HOST`) |
+| `LOCAL_MODELS_MODEL` | `gemma4:26b` | Any local model tag/ID (also checks `OLLAMA_MODEL`, `ROBOT_MODEL`; auto-picks an installed model if unset) |
+| `LOCAL_MODELS_API_KEY` | *(empty)* | Optional bearer token if the OpenAI-compatible endpoint requires auth (also checks `OLLAMA_API_KEY`) |
+| `LOCAL_MODELS_TEMPERATURE` | `0.2` | Sampling temperature for local calls (`0`–`2`; also checks `OLLAMA_TEMPERATURE`) |
+| `LOCAL_MODELS_MAX_TOKENS` | `8192` | Max output tokens per local completion call (also checks `OLLAMA_MAX_TOKENS`) |
+| `LOCAL_MODELS_TIMEOUT_MS` | `180000` | Per-request timeout (ms) for local LLM calls (also checks `OLLAMA_TIMEOUT_MS`) |
+| `LOCAL_MODELS_NUM_CTX` | *(server default)* | Optional Ollama context window override (`options.num_ctx`; also checks `OLLAMA_NUM_CTX`) |
+| `LOCAL_MODELS_REASONING_EFFORT` | *(unset)* | Optional `low` / `medium` / `high` / `max` passed as `reasoning_effort` (also checks `OLLAMA_REASONING_EFFORT`) |
+| `ROBOT_MODEL` | `claude-opus-5-5` | Anthropic model (when `BRAIN=claude`) or fallback model name |
+| `ROBOT_EFFORT` | `medium` | `low` / `medium` / `high` / `xhigh` / `max` (when `BRAIN=claude`) |
 | `ACTIONS_PER_TURN` | `100` | Action budget per prompt (set lower to cap turn length/cost) |
 | `MOVE_MAX_STEPS` | `8` | Max steps per `move_to` call |
 | `MAX_ROBOTS` | `3` | Robots spawned next to the player (max 3) |

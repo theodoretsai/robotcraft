@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { unzlibSync } from "fflate";
-import type { Delta, Facing, Inventory, QueuedTurn, RobotInfo, ServerMessage } from "shared";
+import type { BrainStatus, Delta, Facing, Inventory, QueuedTurn, RobotInfo, ServerMessage } from "shared";
 import { HOTBAR_ORDER } from "shared";
 
 function decodeBlocks(b64: string): Uint8Array {
@@ -93,6 +93,7 @@ export interface AppState {
   chat: ChatEntry[];
   selectedSlot: number;
   turnCap: number;
+  brainStatus: BrainStatus | null;
   promptOpen: boolean;
   lastReject: { reason: string; action?: "place" | "break"; ts: number } | null;
   /** Bumped whenever a fresh snapshot arrives; GameView reloads the world on change. */
@@ -129,6 +130,7 @@ export const useStore = create<AppState>((set, get) => ({
   chat: [],
   selectedSlot: 0,
   turnCap: 10,
+  brainStatus: null,
   promptOpen: false,
   lastReject: null,
   snapshotSeq: 0,
@@ -202,6 +204,7 @@ export const useStore = create<AppState>((set, get) => ({
           playerPose: { x: msg.player.x, y: msg.player.y, z: msg.player.z, yaw: msg.player.yaw, pitch: msg.player.pitch },
           queue: msg.queue,
           turnCap: msg.turnCap,
+          brainStatus: msg.brain ?? s.brainStatus,
           activeTurn,
           selectedRobotId: s.selectedRobotId ?? msg.robots[0]?.id ?? null,
           snapshotSeq: s.snapshotSeq + 1,
@@ -259,6 +262,10 @@ export const useStore = create<AppState>((set, get) => ({
       }
       case "build_reject": {
         set({ lastReject: { reason: msg.reason, action: msg.action, ts: Date.now() } });
+        return;
+      }
+      case "brain_status": {
+        set({ brainStatus: msg.status });
         return;
       }
       case "turn": {
