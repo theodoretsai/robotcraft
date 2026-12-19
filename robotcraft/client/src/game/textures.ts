@@ -2,17 +2,28 @@ import * as THREE from "three";
 import {
   AIR,
   BEDROCK,
+  BLOCKS,
   BLOCK_BY_NAME,
   COAL_ORE,
   COBBLESTONE,
   DIRT,
+  GLASS_BLUE,
+  GLASS_GOLD,
+  GLASS_GREEN,
+  GLASS_RED,
+  GLASS_VIOLET,
+  GLASS_WHITE,
+  GOLD,
   GRASS,
   IRON_ORE,
   LEAVES,
+  LIMESTONE,
   LOG,
   PLANKS,
   SAND,
+  SLATE,
   STONE,
+  STONE_BRICK,
 } from "shared";
 
 /**
@@ -38,7 +49,17 @@ export type TileName =
   | "planks"
   | "cobblestone"
   | "coal_ore"
-  | "iron_ore";
+  | "iron_ore"
+  | "stone_brick"
+  | "limestone"
+  | "slate"
+  | "gold"
+  | "glass_blue"
+  | "glass_red"
+  | "glass_gold"
+  | "glass_violet"
+  | "glass_green"
+  | "glass_white";
 
 export interface Atlas {
   texture: THREE.CanvasTexture;
@@ -221,6 +242,26 @@ function drawOre(t: TileCanvas, rnd: () => number, seed: number, colors: [RGB, R
   }
 }
 
+/** Stained glass: diamond quarries of a colour, separated by dark lead cames. */
+function drawStainedGlass(t: TileCanvas, rnd: () => number, palette: RGB[], seed: number): void {
+  const lead: RGB = [26, 24, 34];
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      const a = (x + y) % 6;
+      const b = (x - y + 18) % 6;
+      if (a === 0 || b === 0) {
+        t.set(x, y, jitter(lead, 5, rnd));
+        continue;
+      }
+      const pa = Math.floor((x + y) / 6);
+      const pb = Math.floor((x - y + 18) / 6);
+      const idx = Math.floor(hash2(pa, pb, seed) * palette.length) % palette.length;
+      const f = 0.9 + hash2(x, y, seed + 7) * 0.22;
+      t.set(x, y, scale(palette[idx], f));
+    }
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Tile definitions
 // ---------------------------------------------------------------------------
@@ -239,6 +280,16 @@ const TILE_ORDER: TileName[] = [
   "cobblestone",
   "coal_ore",
   "iron_ore",
+  "stone_brick",
+  "limestone",
+  "slate",
+  "gold",
+  "glass_blue",
+  "glass_red",
+  "glass_gold",
+  "glass_violet",
+  "glass_green",
+  "glass_white",
 ];
 
 const TILE_PAINTERS: Record<TileName, () => HTMLCanvasElement> = {
@@ -598,6 +649,185 @@ const TILE_PAINTERS: Record<TileName, () => HTMLCanvasElement> = {
         6,
       ),
     ),
+
+  stone_brick: () =>
+    makeTile(1201, (t, rnd) => {
+      // Pale limestone ashlar in running bond: 4 courses of 4px, bricks 8px wide.
+      const base: RGB = [196, 188, 170];
+      const mortar: RGB = [132, 124, 110];
+      for (let y = 0; y < 16; y++) {
+        const course = Math.floor(y / 4);
+        const ly = y % 4;
+        const offset = course % 2 === 0 ? 0 : 4;
+        for (let x = 0; x < 16; x++) {
+          const bx = (x + offset) % 8;
+          const brick = Math.floor((x + offset) / 8) + course * 2;
+          const tone = 0.93 + hash2(brick, course, 1201) * 0.12;
+          let c: RGB;
+          if (ly === 3 || bx === 7) {
+            c = jitter(mortar, 4, rnd);
+          } else {
+            let f = tone + (rnd() - 0.5) * 0.05;
+            if (ly === 0) f += 0.055; // lit top edge of each brick
+            if (bx === 0) f -= 0.035; // shaded left edge
+            c = scale(base, f);
+          }
+          t.set(x, y, c);
+        }
+      }
+      // weathering specks
+      for (let i = 0; i < 8; i++) {
+        const x = Math.floor(rnd() * 16);
+        const y = Math.floor(rnd() * 16);
+        t.set(x, y, scale(t.get(x, y), rnd() < 0.5 ? 0.92 : 1.07));
+      }
+    }),
+
+  limestone: () =>
+    makeTile(1301, (t, rnd) => {
+      // Smooth carved pale stone for tracery, ribs, columns and statuary.
+      const base: RGB = [214, 206, 186];
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const f = 0.965 + 0.06 * hash2(x >> 1, y >> 1, 13011) + (rnd() - 0.5) * 0.028;
+          t.set(x, y, scale(base, f));
+        }
+      }
+      // soft diagonal chisel veining
+      for (let i = 0; i < 4; i++) {
+        let vx = Math.floor(rnd() * 16);
+        let vy = Math.floor(rnd() * 16);
+        const light = rnd() < 0.55;
+        const len = 3 + Math.floor(rnd() * 4);
+        for (let s = 0; s < len; s++) {
+          t.set(vx, vy, scale(t.get(vx, vy), light ? 1.06 : 0.93));
+          vx += 1;
+          vy += rnd() < 0.6 ? 1 : 0;
+        }
+      }
+      // bevel: lit top row, shaded bottom row
+      for (let x = 0; x < 16; x++) {
+        t.set(x, 0, scale(t.get(x, 0), 1.07));
+        t.set(x, 15, scale(t.get(x, 15), 0.9));
+      }
+    }),
+
+  slate: () =>
+    makeTile(1401, (t, rnd) => {
+      // Blue-grey roof shingles: 4 overlapping rows of 4px, offset every other row.
+      const pal: RGB[] = [
+        [62, 76, 102],
+        [52, 65, 90],
+        [74, 90, 120],
+        [45, 57, 80],
+        [68, 83, 110],
+      ];
+      for (let y = 0; y < 16; y++) {
+        const row = Math.floor(y / 4);
+        const ly = y % 4;
+        const off = row % 2 === 0 ? 0 : 2;
+        for (let x = 0; x < 16; x++) {
+          const sx = (x + off) % 4;
+          const shingle = Math.floor((x + off) / 4) + row * 5;
+          const base = pal[Math.floor(hash2(shingle, row, 14011) * pal.length) % pal.length];
+          let f = 0.94 + hash2(x, y, 14012) * 0.12 + (rnd() - 0.5) * 0.04;
+          if (sx === 3) f *= 0.68; // vertical gap between shingles
+          if (ly === 3) f *= 0.6; // shadow under the overlapping row above
+          if (ly === 0) f *= 1.18; // lit lip of each shingle
+          t.set(x, y, scale(base, f));
+        }
+      }
+    }),
+
+  gold: () =>
+    makeTile(1501, (t, rnd) => {
+      const base: RGB = [240, 192, 62];
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const sheen = 0.5 + 0.5 * Math.sin(((x + y) % 8) * ((Math.PI * 2) / 8));
+          const f = 0.82 + 0.3 * sheen + (rnd() - 0.5) * 0.05;
+          t.set(x, y, scale(base, f));
+        }
+      }
+      // bright diagonal glints
+      for (let i = 0; i < 5; i++) {
+        const x = Math.floor(rnd() * 14);
+        const y = Math.floor(rnd() * 14);
+        t.set(x, y, [255, 238, 152]);
+        t.set(x + 1, y + 1, [255, 228, 128]);
+      }
+      // darker lower edge for solidity
+      for (let x = 0; x < 16; x++) {
+        t.set(x, 15, scale(t.get(x, 15), 0.72));
+        t.set(x, 0, scale(t.get(x, 0), 1.1));
+      }
+    }),
+
+  glass_blue: () =>
+    makeTile(1601, (t, rnd) =>
+      drawStainedGlass(t, rnd, [
+        [36, 78, 196],
+        [48, 98, 222],
+        [28, 60, 168],
+        [64, 120, 238],
+        [40, 86, 210],
+      ], 16011),
+    ),
+
+  glass_red: () =>
+    makeTile(1701, (t, rnd) =>
+      drawStainedGlass(t, rnd, [
+        [190, 38, 46],
+        [214, 52, 58],
+        [160, 28, 38],
+        [228, 74, 64],
+        [176, 44, 52],
+      ], 17011),
+    ),
+
+  glass_gold: () =>
+    makeTile(1801, (t, rnd) =>
+      drawStainedGlass(t, rnd, [
+        [236, 178, 44],
+        [250, 204, 72],
+        [208, 148, 30],
+        [255, 222, 110],
+        [226, 166, 38],
+      ], 18011),
+    ),
+
+  glass_violet: () =>
+    makeTile(1901, (t, rnd) =>
+      drawStainedGlass(t, rnd, [
+        [126, 62, 196],
+        [148, 82, 218],
+        [104, 48, 168],
+        [170, 104, 236],
+        [136, 72, 206],
+      ], 19011),
+    ),
+
+  glass_green: () =>
+    makeTile(2001, (t, rnd) =>
+      drawStainedGlass(t, rnd, [
+        [38, 148, 88],
+        [52, 170, 104],
+        [28, 122, 72],
+        [70, 190, 120],
+        [44, 158, 96],
+      ], 20011),
+    ),
+
+  glass_white: () =>
+    makeTile(2101, (t, rnd) =>
+      drawStainedGlass(t, rnd, [
+        [224, 230, 246],
+        [238, 242, 255],
+        [204, 214, 238],
+        [246, 246, 236],
+        [230, 236, 250],
+      ], 21011),
+    ),
 };
 
 // ---------------------------------------------------------------------------
@@ -616,6 +846,16 @@ const BLOCK_TILES: Record<number, Record<BlockFace, TileName>> = {
   [COBBLESTONE]: { top: "cobblestone", side: "cobblestone", bottom: "cobblestone" },
   [COAL_ORE]: { top: "coal_ore", side: "coal_ore", bottom: "coal_ore" },
   [IRON_ORE]: { top: "iron_ore", side: "iron_ore", bottom: "iron_ore" },
+  [STONE_BRICK]: { top: "stone_brick", side: "stone_brick", bottom: "stone_brick" },
+  [LIMESTONE]: { top: "limestone", side: "limestone", bottom: "limestone" },
+  [SLATE]: { top: "slate", side: "slate", bottom: "slate" },
+  [GOLD]: { top: "gold", side: "gold", bottom: "gold" },
+  [GLASS_BLUE]: { top: "glass_blue", side: "glass_blue", bottom: "glass_blue" },
+  [GLASS_RED]: { top: "glass_red", side: "glass_red", bottom: "glass_red" },
+  [GLASS_GOLD]: { top: "glass_gold", side: "glass_gold", bottom: "glass_gold" },
+  [GLASS_VIOLET]: { top: "glass_violet", side: "glass_violet", bottom: "glass_violet" },
+  [GLASS_GREEN]: { top: "glass_green", side: "glass_green", bottom: "glass_green" },
+  [GLASS_WHITE]: { top: "glass_white", side: "glass_white", bottom: "glass_white" },
 };
 
 const TILE_INDEX: Record<string, number> = Object.fromEntries(TILE_ORDER.map((n, i) => [n, i]));
@@ -678,7 +918,7 @@ export function createAtlas(): Atlas {
 
   // Precompute the UV rect for every (block, face) pair. Shared, immutable tuples.
   const table: UVRect[][] = [];
-  for (let id = 0; id < 16; id++) {
+  for (let id = 0; id < BLOCKS.length; id++) {
     const mapping = BLOCK_TILES[id] ?? BLOCK_TILES[STONE];
     table.push([computeUVRect(mapping.top), computeUVRect(mapping.side), computeUVRect(mapping.bottom)]);
   }
@@ -711,6 +951,16 @@ const BLOCK_COLORS: string[] = [
   "#7d7d82", // 9 cobblestone
   "#55555c", // 10 coal_ore
   "#c49a72", // 11 iron_ore
+  "#c4bcaa", // 12 stone_brick
+  "#d6ceba", // 13 limestone
+  "#3e4c66", // 14 slate
+  "#f0c03e", // 15 gold
+  "#3058c8", // 16 glass_blue
+  "#c23440", // 17 glass_red
+  "#e8b234", // 18 glass_gold
+  "#8a4ac8", // 19 glass_violet
+  "#2e9a60", // 20 glass_green
+  "#e6ecfa", // 21 glass_white
 ];
 
 export function getBlockColor(blockId: number): string {

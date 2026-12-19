@@ -93,6 +93,9 @@ export class GameView {
   private pendingSnapshot = false;
   private selectedRobotId: string | null = null;
 
+  /** Spectator pose from `?cam=x,y,z,yawDeg,pitchDeg` (screenshots / map fly-through). */
+  private readonly freeCam: PlayerPose | null = null;
+
   // Step animation cursor (per newest turn, monotonic ids with reset handling)
   private stepTurnId: string | null = null;
   private stepLastId = 0;
@@ -109,6 +112,7 @@ export class GameView {
   constructor(container: HTMLElement, callbacks: GameViewCallbacks) {
     this.container = container;
     this.callbacks = callbacks;
+    this.freeCam = GameView.parseFreeCam();
 
     const width = Math.max(1, container.clientWidth || window.innerWidth || 1);
     const height = Math.max(1, container.clientHeight || window.innerHeight || 1);
@@ -170,6 +174,20 @@ export class GameView {
     this.timer.connect(document);
     this.timer.update();
     this.raf = requestAnimationFrame(this.frame);
+  }
+
+  /** Parses `?cam=x,y,z,yawDeg,pitchDeg` (feet position, angles in degrees). */
+  private static parseFreeCam(): PlayerPose | null {
+    try {
+      const raw = new URLSearchParams(window.location.search).get("cam");
+      if (!raw) return null;
+      const parts = raw.split(",").map((v) => Number(v.trim()));
+      if (parts.length < 5 || parts.some((v) => !Number.isFinite(v))) return null;
+      const deg = Math.PI / 180;
+      return { x: parts[0], y: parts[1], z: parts[2], yaw: parts[3] * deg, pitch: parts[4] * deg };
+    } catch {
+      return null;
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -347,7 +365,9 @@ export class GameView {
 
     // Until the first snapshot arrives there is no world to stand in: freeze
     // physics (still refresh the camera) instead of letting the player fall.
-    if (this.world.size.x > 0) this.player.update(dt, inputEnabled);
+    // In spectator mode (?cam=...) the pose is pinned and physics is skipped.
+    if (this.freeCam) this.player.setPose(this.freeCam);
+    else if (this.world.size.x > 0) this.player.update(dt, inputEnabled);
     else this.player.update(0, false);
     const pos = this.player.getPos();
     this.world.setShadowFocus(pos.x, pos.y, pos.z);
@@ -382,6 +402,7 @@ export class GameView {
 
   /** Throttled pose reporting (~80 ms) plus an immediate send on big jumps. */
   private reportPose(): void {
+    if (this.freeCam) return;
     const pose = this.currentPose();
     if (!this.hasReported) {
       this.lastReported = pose;

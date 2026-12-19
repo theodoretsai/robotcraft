@@ -59,6 +59,16 @@ export const HOTBAR_ORDER: string[] = [
   "leaves",
   "grass",
   "iron_ore",
+  "stone_brick",
+  "limestone",
+  "slate",
+  "gold",
+  "glass_blue",
+  "glass_red",
+  "glass_gold",
+  "glass_violet",
+  "glass_green",
+  "glass_white",
 ];
 
 export interface RobotDef {

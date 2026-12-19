@@ -12,8 +12,19 @@ export const PLANKS = 8;
 export const COBBLESTONE = 9;
 export const COAL_ORE = 10;
 export const IRON_ORE = 11;
+// --- Decorative / architectural blocks (added for the cathedral map) ---
+export const STONE_BRICK = 12;
+export const LIMESTONE = 13;
+export const SLATE = 14;
+export const GOLD = 15;
+export const GLASS_BLUE = 16;
+export const GLASS_RED = 17;
+export const GLASS_GOLD = 18;
+export const GLASS_VIOLET = 19;
+export const GLASS_GREEN = 20;
+export const GLASS_WHITE = 21;
 
-export const BLOCK_COUNT = 12;
+export const BLOCK_COUNT = 22;
 
 export interface Drop {
   item: string;
@@ -50,6 +61,16 @@ export const BLOCKS: BlockDef[] = [
   { id: COBBLESTONE, name: "cobblestone", letter: "C", solid: true, minTier: 0, drops: [{ item: "cobblestone", count: 1 }], breakTime: 3.0, pickaxeBoost: true, placeable: true },
   { id: COAL_ORE, name: "coal_ore", letter: "O", solid: true, minTier: 1, drops: [{ item: "coal", count: 1 }], breakTime: 3.0, pickaxeBoost: true, placeable: true },
   { id: IRON_ORE, name: "iron_ore", letter: "I", solid: true, minTier: 2, drops: [{ item: "iron_ore", count: 1 }], breakTime: 3.0, pickaxeBoost: true, placeable: true },
+  { id: STONE_BRICK, name: "stone_brick", letter: "K", solid: true, minTier: 1, drops: [{ item: "stone_brick", count: 1 }], breakTime: 3.0, pickaxeBoost: true, placeable: true },
+  { id: LIMESTONE, name: "limestone", letter: "M", solid: true, minTier: 1, drops: [{ item: "limestone", count: 1 }], breakTime: 3.0, pickaxeBoost: true, placeable: true },
+  { id: SLATE, name: "slate", letter: "T", solid: true, minTier: 1, drops: [{ item: "slate", count: 1 }], breakTime: 3.0, pickaxeBoost: true, placeable: true },
+  { id: GOLD, name: "gold", letter: "A", solid: true, minTier: 1, drops: [{ item: "gold", count: 1 }], breakTime: 3.0, pickaxeBoost: true, placeable: true },
+  { id: GLASS_BLUE, name: "glass_blue", letter: "U", solid: true, minTier: 0, drops: [{ item: "glass_blue", count: 1 }], breakTime: 0.5, pickaxeBoost: false, placeable: true },
+  { id: GLASS_RED, name: "glass_red", letter: "R", solid: true, minTier: 0, drops: [{ item: "glass_red", count: 1 }], breakTime: 0.5, pickaxeBoost: false, placeable: true },
+  { id: GLASS_GOLD, name: "glass_gold", letter: "Y", solid: true, minTier: 0, drops: [{ item: "glass_gold", count: 1 }], breakTime: 0.5, pickaxeBoost: false, placeable: true },
+  { id: GLASS_VIOLET, name: "glass_violet", letter: "X", solid: true, minTier: 0, drops: [{ item: "glass_violet", count: 1 }], breakTime: 0.5, pickaxeBoost: false, placeable: true },
+  { id: GLASS_GREEN, name: "glass_green", letter: "E", solid: true, minTier: 0, drops: [{ item: "glass_green", count: 1 }], breakTime: 0.5, pickaxeBoost: false, placeable: true },
+  { id: GLASS_WHITE, name: "glass_white", letter: "W", solid: true, minTier: 0, drops: [{ item: "glass_white", count: 1 }], breakTime: 0.5, pickaxeBoost: false, placeable: true },
 ];
 
 export const BLOCK_BY_ID: BlockDef[] = BLOCKS;

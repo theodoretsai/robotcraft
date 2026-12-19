@@ -35,8 +35,8 @@ const HEMI_GROUND = 0x6e7a55;
 const HEMI_INTENSITY = 0.9;
 const SUN_COLOR = 0xfff1d6;
 const SUN_INTENSITY = 2.2;
-/** Sun offset relative to the shadow focus point (constant direction). */
-const SUN_OFFSET = new THREE.Vector3(60, 100, 30);
+/** Sun offset relative to the shadow focus point (constant direction; from the north-west so west fronts are lit). */
+const SUN_OFFSET = new THREE.Vector3(-55, 95, -45);
 const SHADOW_EXTENT = 48;
 const SHADOW_MAP_SIZE = 2048;
 

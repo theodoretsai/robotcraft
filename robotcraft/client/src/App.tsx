@@ -12,6 +12,7 @@ import { RobotInspector } from "./ui/RobotInspector.tsx";
 
 export default function App() {
   const containerRef = useRef<HTMLDivElement>(null);
+  const showHud = new URLSearchParams(window.location.search).get("hud") !== "0";
 
   useEffect(() => {
     const container = containerRef.current;
@@ -34,15 +35,17 @@ export default function App() {
   return (
     <>
       <div ref={containerRef} className="game-container" />
-      <div className="hud">
-        <QueueBar />
-        <HintStrip />
-        <RobotInspector />
-        <ChatLog />
-        <Crosshair />
-        <PromptBar />
-        <Hotbar />
-      </div>
+      {showHud && (
+        <div className="hud">
+          <QueueBar />
+          <HintStrip />
+          <RobotInspector />
+          <ChatLog />
+          <Crosshair />
+          <PromptBar />
+          <Hotbar />
+        </div>
+      )}
     </>
   );
 }
