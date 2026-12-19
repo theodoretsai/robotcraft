@@ -109,7 +109,7 @@ const TRANS_END_N_X = [34, 35] as const;
 const TRANS_END_S_X = [92, 93] as const;
 
 /** Vertical section (levels above the floor slab at L=0). */
-const L_AISLE_WALL_TOP = 13;
+const L_AISLE_WALL_TOP = 16; // cornice level of the outer aisle / ambulatory walls
 const L_SPRING_ARCADE = 9;
 const ARCADE_RISE = 5;
 const L_TRIF0 = 15;
@@ -607,11 +607,11 @@ function buildNaveWalls(bp: Blueprint): void {
     }
     // aisle windows: one 4-light lancet per bay
     for (const b of NAVE_BAYS) {
-      openingAlongZ(bp, xa, xb, b + 3, 4, 3, 6, 3, (i, L) => glass4(i, L, 3));
-      bp.box(xa, xb, b + 3, b + 6, 2, 2, LIMESTONE); // sill
+      openingAlongZ(bp, xa, xb, b + 3, 4, 4, 7, 3, (i, L) => glass4(i, L, 4));
+      bp.box(xa, xb, b + 3, b + 6, 3, 3, LIMESTONE); // sill
     }
-    openingAlongZ(bp, xa, xb, 93, 4, 3, 6, 3, (i, L) => glass4(i, L, 3));
-    bp.box(xa, xb, 93, 96, 2, 2, LIMESTONE);
+    openingAlongZ(bp, xa, xb, 93, 4, 4, 7, 3, (i, L) => glass4(i, L, 4));
+    bp.box(xa, xb, 93, 96, 3, 3, LIMESTONE);
   }
 
   // ---- Arcade walls (nave z 44..75, choir z 90..99) -------------------------
@@ -1024,7 +1024,7 @@ function buildApse(bp: Blueprint): void {
         }
         bp.setL(x, Lc, z, id);
       } else if (r >= 14.0 && r < 16.0) {
-        // outer wall: 0..12 ashlar, 13 limestone cornice
+        // outer wall: ashlar up to the parapet-cornice, which hides the lean-to roof
         for (let L = 0; L <= L_AISLE_WALL_TOP - 1; L++) bp.setL(x, L, z, STONE_BRICK);
         bp.setL(x, L_AISLE_WALL_TOP, z, LIMESTONE);
         bp.setL(x, 0, z, COBBLESTONE);
@@ -1032,45 +1032,44 @@ function buildApse(bp: Blueprint): void {
     }
   }
 
-  // ---- Radiating chapels -----------------------------------------------------
+  // ---- Radiating chapels (small apsidioles with a single outward lancet) -----
   for (const s of APSE_SECTORS) {
     const dirx = Math.sin(deg(s));
     const dirz = Math.cos(deg(s));
-    const cx = AXIS + 16.5 * dirx;
-    const cz = APSE_CZ + 16.5 * dirz;
+    const cx = AXIS + 16.2 * dirx;
+    const cz = APSE_CZ + 16.2 * dirz;
 
     for (let z = 100; z <= 126; z++) {
       for (let x = 44; x <= 83; x++) {
         const ex = x + 0.5 - cx;
         const ez = z + 0.5 - cz;
         const rc = Math.hypot(ex, ez);
-        if (rc >= 3.6) continue;
+        if (rc >= 3.1) continue;
+        const outward = rc > 0.01 ? (ex * dirx + ez * dirz) / rc : 1;
+        const tangential = ex * dirz - ez * dirx;
 
-        if (rc < 2.2) {
-          // interior: floor + open to the ambulatory through the outer wall ring
+        if (rc < 1.8) {
+          // interior + opening through the ambulatory outer wall
           bp.setL(x, 0, z, LIMESTONE);
           for (let L = 1; L <= 8; L++) bp.setL(x, L, z, AIR);
-          // arch/lintel above the opening
-          for (let L = 9; L <= 12; L++) bp.setL(x, L, z, STONE_BRICK);
+          for (let L = 9; L <= L_AISLE_WALL_TOP - 1; L++) bp.setL(x, L, z, STONE_BRICK);
           bp.setL(x, L_AISLE_WALL_TOP, z, LIMESTONE);
-        } else if (rc < 3.2) {
-          // chapel wall
-          for (let L = 0; L <= 11; L++) bp.setL(x, L, z, STONE_BRICK);
-          const outward = (ex * dirx + ez * dirz) / rc;
-          // lancet windows facing outward
-          if (outward > 0.2) {
-            const topL = outward > 0.72 ? 8 : 7;
+        } else {
+          // chapel wall with one narrow outward lancet
+          for (let L = 0; L <= 10; L++) bp.setL(x, L, z, STONE_BRICK);
+          if (outward > 0.25 && Math.abs(tangential) <= 0.95) {
+            const topL = Math.abs(tangential) <= 0.45 ? 8 : 7;
             for (let L = 3; L <= topL; L++) {
               let g: number;
-              if (L >= 7) g = GLASS_GOLD;
-              else if (Math.abs(outward - 0.5) < 0.25) g = GLASS_RED;
-              else g = (Math.round(ex + ez) + L) % 2 === 0 ? GLASS_BLUE : GLASS_RED;
+              if (L === topL) g = GLASS_GOLD;
+              else if (Math.abs(tangential) <= 0.45) g = L % 2 === 0 ? GLASS_GOLD : GLASS_BLUE;
+              else g = GLASS_RED;
               bp.setL(x, L, z, g);
             }
           }
         }
         // slate half-dome roof
-        const Lr = 12 + Math.round((3.6 - rc) * 0.95);
+        const Lr = 11 + Math.round((3.1 - rc) * 0.95);
         bp.setL(x, Lr, z, SLATE);
         bp.setL(x, Lr - 1, z, SLATE);
       }
@@ -1086,8 +1085,8 @@ function buildApse(bp: Blueprint): void {
         bp.setL(x, Lr, z, SLATE);
         bp.setL(x, Lr - 1, z, SLATE);
       }
-      if (r >= 8.0 && r < 16.0) {
-        const Lr = 14 + Math.round((16.0 - r) * 6 / 8);
+      if (r >= 8.0 && r < 14.0) {
+        const Lr = 16 + Math.round((14.0 - r) * 4 / 6);
         bp.setL(x, Lr, z, SLATE);
         bp.setL(x, Lr - 1, z, SLATE);
       }
@@ -1099,10 +1098,10 @@ function buildApse(bp: Blueprint): void {
 // 7. Straight roofs (aisles, nave + choir, crossing gables)
 // ---------------------------------------------------------------------------
 
-/** Aisle roof height at cell x (north aisle: rises x=48 -> 55; south: mirrors). */
+/** Aisle roof height at cell x (north aisle rises x=50 -> 55; south: mirrors). */
 function aisleRoofL(x: number): number {
-  if (x <= 55) return 14 + Math.round(((x - 48) * 6) / 7);
-  return 14 + Math.round(((79 - x) * 6) / 7);
+  if (x <= 55) return 16 + Math.round(((x - 50) * 4) / 5);
+  return 16 + Math.round(((77 - x) * 4) / 5);
 }
 
 function naveRoofL(x: number): number {
@@ -1117,12 +1116,12 @@ function buildRoofs(bp: Blueprint): void {
     [90, 99],
   ] as Array<[number, number]>) {
     for (let z = zs; z <= ze; z++) {
-      for (let x = 48; x <= 55; x++) {
+      for (let x = 50; x <= 55; x++) {
         const Lr = aisleRoofL(x);
         bp.setL(x, Lr, z, SLATE);
         bp.setL(x, Lr - 1, z, SLATE);
       }
-      for (let x = 71; x <= 79; x++) {
+      for (let x = 72; x <= 77; x++) {
         const Lr = aisleRoofL(x);
         bp.setL(x, Lr, z, SLATE);
         bp.setL(x, Lr - 1, z, SLATE);
@@ -1311,6 +1310,15 @@ function buildTower(bp: Blueprint, tx0: number): void {
     [tx1 - 1, TOWER_Z1 - 1],
   ] as Array<[number, number]>) {
     for (let L = 1; L <= L_TOWER_TOP; L++) bp.setL(qx, L, qz, LIMESTONE);
+  }
+
+  // ---- blind arcade band on the west face (L 14..17) -------------------------
+  for (let x = tx0 + 1; x <= tx1 - 1; x++) {
+    bp.setL(x, 14, TOWER_Z0, LIMESTONE);
+    bp.setL(x, 17, TOWER_Z0, LIMESTONE);
+    const rel = x - tx0;
+    bp.setL(x, 15, TOWER_Z0, rel % 2 === 0 ? LIMESTONE : SLATE);
+    bp.setL(x, 16, TOWER_Z0, rel % 2 === 0 ? LIMESTONE : SLATE);
   }
 
   // ---- west portal ----------------------------------------------------------
