@@ -78,6 +78,14 @@ function toBlobCopy(v: unknown): Uint8Array | null {
   return null;
 }
 
+export interface AgentTraceRow {
+  id: number;
+  turnId: string;
+  ts: number;
+  kind: string;
+  payload: string;
+}
+
 export class Store {
   private readonly db: DatabaseSync;
   private closed = false;
@@ -246,6 +254,53 @@ export class Store {
     const raw = row?.count;
     if (typeof raw === "bigint") return Number(raw);
     return typeof raw === "number" && Number.isFinite(raw) ? raw : 0;
+  }
+
+  /** Append one structured agent trace event and return its row id. */
+  insertTraceEvent(turnId: string, ts: number, kind: string, payload: string): number {
+    const info = this.db
+      .prepare("INSERT INTO agent_traces (turn_id, ts, kind, payload) VALUES (?, ?, ?, ?)")
+      .run(String(turnId), toInt(ts), String(kind), String(payload));
+    return typeof info.lastInsertRowid === "bigint"
+      ? Number(info.lastInsertRowid)
+      : Number(info.lastInsertRowid ?? 0);
+  }
+
+  /** Load all trace events for the most recent `maxTurns` turns, ordered by id ASC. */
+  loadRecentTraceEvents(maxTurns = 50): AgentTraceRow[] {
+    const turnRows = this.db
+      .prepare(
+        `SELECT turn_id
+         FROM agent_traces
+         GROUP BY turn_id
+         ORDER BY MAX(id) DESC
+         LIMIT ?`,
+      )
+      .all(Math.max(1, Math.trunc(maxTurns))) as Array<{ turn_id?: unknown }>;
+    if (turnRows.length === 0) return [];
+    const ids = turnRows.map((r) => String(r.turn_id ?? "")).filter(Boolean);
+    if (ids.length === 0) return [];
+    const placeholders = ids.map(() => "?").join(",");
+    const rows = this.db
+      .prepare(
+        `SELECT id, turn_id, ts, kind, payload
+         FROM agent_traces
+         WHERE turn_id IN (${placeholders})
+         ORDER BY id ASC`,
+      )
+      .all(...ids) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      id: toInt(r.id),
+      turnId: String(r.turn_id ?? ""),
+      ts: toInt(r.ts),
+      kind: String(r.kind ?? ""),
+      payload: String(r.payload ?? "{}"),
+    }));
+  }
+
+  /** Clear all stored agent trace rows. */
+  clearTraceEvents(): void {
+    this.db.exec("DELETE FROM agent_traces");
   }
 
   close(): void {

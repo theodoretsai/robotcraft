@@ -55,6 +55,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const maxRobots = parseIntEnv(env.MAX_ROBOTS, 3, 1);
   const dailyTurnCap = parseIntEnv(env.DAILY_TURN_CAP, 200, 0);
   const dbPath = env.DB_PATH?.trim() || "./data/robotcraft.db";
+  const rawTracePath = env.TRACE_LOG_PATH;
+  const traceLogPath =
+    rawTracePath === undefined
+      ? "./data/agent-traces.jsonl"
+      : /^(?:off|none|false|0)$/i.test(rawTracePath.trim()) || rawTracePath.trim() === ""
+        ? ""
+        : rawTracePath.trim();
   const seed = parseIntEnv(env.WORLD_SEED, DEFAULT_SEED, Number.MIN_SAFE_INTEGER);
   const saveIntervalMs = parseIntEnv(env.SAVE_INTERVAL_MS, 5000, 1);
 
@@ -78,6 +85,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     dbPath,
     seed,
     saveIntervalMs,
+    ...(traceLogPath ? { traceLogPath } : {}),
   };
   if (brainAutoFake) config.brainAutoFake = true;
   return config;

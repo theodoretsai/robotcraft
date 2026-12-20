@@ -4,6 +4,7 @@
  */
 import { ROBOT_DEFS } from "shared";
 import { runTurn } from "./agent/runner.ts";
+import { TraceBus } from "./agent/tracer.ts";
 import { loadConfig } from "./config.ts";
 import type { Config } from "./contracts.ts";
 import { Store } from "./db/store.ts";
@@ -37,6 +38,8 @@ function printBanner(
   lines.push(`  DB:      ${config.dbPath}`);
   lines.push(`  Save:    every ${config.saveIntervalMs} ms`);
   lines.push(`  WS:      ws://localhost:${config.port}`);
+  lines.push(`  Logger:  http://localhost:${config.port}/dashboard`);
+  if (config.traceLogPath) lines.push(`  LogFile: ${config.traceLogPath}`);
   lines.push(`  Client:  ${CLIENT_URL}`);
   lines.push("============================================================");
   console.log(lines.join("\n"));
@@ -59,6 +62,11 @@ async function main(): Promise<void> {
     }
   }
 
+  const tracer = new TraceBus({
+    store,
+    jsonlPath: config.traceLogPath ?? null,
+  });
+
   let gw: ReturnType<typeof startGateway> | undefined;
   const scheduler = new Scheduler({
     world,
@@ -66,12 +74,14 @@ async function main(): Promise<void> {
     send: (m) => gw?.broadcast(m),
     runTurn,
     config,
+    tracer,
   });
 
   gw = startGateway({
     world,
     scheduler,
     config,
+    tracer,
     // Player build actions are recorded in the event log with turnId NULL.
     onPlayerEvent: (kind, payload) => {
       try {

@@ -2,7 +2,7 @@
 
 A 3D Minecraft-style browser game where you play a character on a voxel island **building and mining alongside robots whose brains are Claude, acting through MCP tools**. You talk to robots in plain language; they walk, mine, craft and build in turns — one MCP tool call is one action, and each prompt gives a robot a bounded budget of actions.
 
-Design document: [`../docs/robotcraft-design.md`](../docs/robotcraft-design.md) · Cathedral map & blueprint design note: [`../docs/cathedral-map.md`](../docs/cathedral-map.md).
+Design document: [`../docs/robotcraft-design.md`](../docs/robotcraft-design.md) · Cathedral map & blueprint design note: [`../docs/cathedral-map.md`](../docs/cathedral-map.md) · Agent logger & CLI monitor: [`../docs/agent-logger.md`](../docs/agent-logger.md).
 
 > **Cathedral map:** the save in `server/data/robotcraft.db` is currently a real-scale Gothic cathedral map (128 × 128 × 160, 1 block = 1 m, twin 78 m spires, crossing flèche, rose windows, walkable interior) built from a blueprint generator. `npm run dev` spawns you on the parvis facing the west front. Rebuild/reset it any time with `npm run map:cathedral` (backs up the previous save to `robotcraft.db.bak`); delete `server/data/robotcraft.db*` for a fresh default 128 × 48 × 128 world. `?hud=0&cam=x,y,z,yawDeg,pitchDeg` pins a spectator camera for screenshots and fly-throughs. See [`../docs/cathedral-map.md`](../docs/cathedral-map.md).
 
@@ -16,7 +16,7 @@ npm install
 npm run dev
 ```
 
-Open **http://localhost:5173**. The server listens on `ws://localhost:8787`.
+Open **http://localhost:5173**. The server listens on `ws://localhost:8787` and serves the live Agent Logger dashboard at **http://localhost:8787/dashboard** (see [`../docs/agent-logger.md`](../docs/agent-logger.md) for Chrome UI, JSONL file, HTTP/SSE, and `npm run logs` CLI monitoring).
 
 ### Robots: real Claude vs. scripted demo brain
 
@@ -63,16 +63,18 @@ robotcraft/
   server/src/
     world/         WorldSim (all rules), terrain gen, A* pathfinding, observation formatter
     mcp/           MCP server exposing the 7 tools (low-level SDK Server) + in-process transport
-    agent/         Claude runner loop, prompt builder, tool conversion, Claude client wrapper
+    agent/         Claude runner loop, prompt builder, tool conversion, Claude client wrapper, TraceBus logger
+    dashboard/     Zero-dependency Chrome Agent Logger dashboard HTML/CSS/JS
     fake/          scripted demo brain (drives the real MCP tools)
-    game/          turn scheduler (FIFO + budget + persistence) and WebSocket gateway
-    db/            SQLite schema + store
+    game/          turn scheduler (FIFO + budget + persistence) and HTTP/WebSocket gateway
+    db/            SQLite schema + store (world saves, turns, events, agent_traces)
   client/src/
     game/          Three.js engine: GameView, chunk mesher, world renderer, textures,
                    player controller, builder, robot views, avatar, effects
     state/         zustand store + WebSocket client
     ui/            React HUD components
   scripts/smoke-ws.mjs       end-to-end WS smoke test against a running server
+  scripts/agent-logs.ts      CLI & coding-agent log monitor (npm run logs)
   scripts/build-cathedral.ts builds the cathedral map save (npm run map:cathedral)
   server/src/world/cathedral.ts  the cathedral blueprint generator
 ```
@@ -90,14 +92,17 @@ robotcraft/
 | `MAX_ROBOTS` | `3` | Robots spawned next to the player (max 3) |
 | `DAILY_TURN_CAP` | `200` | Max robot turns per day (cost guard) |
 | `DB_PATH` | `./data/robotcraft.db` (relative to `server/`) | SQLite file |
+| `TRACE_LOG_PATH` | `./data/agent-traces.jsonl` (relative to `server/`) | Append-only NDJSON trace log (`off` to disable) |
 | `WORLD_SEED` | `1337` | Seed for a fresh world |
 
 ## Tests & verification
 
 ```bash
-npm test                     # 165 vitest tests: sim rules, pathfinding, observation,
+npm test                     # 170 vitest tests: sim rules, pathfinding, observation,
                              # player build validation, fake brain via MCP, Claude runner loop,
-                             # cathedral blueprint (architecture, walkability, roof coverage)
+                             # agent logger/dashboard/SSE/CLI, cathedral blueprint
+npm run logs -- --last 5     # inspect recent agent turns from terminal / coding agents
+npm run logs -- --tail       # live-stream agent thoughts, observations, and actions
 npm run map:cathedral        # regenerate the cathedral map save (~30 ms)
 npm run typecheck            # shared + server + client
 npm run build                # production build of the client

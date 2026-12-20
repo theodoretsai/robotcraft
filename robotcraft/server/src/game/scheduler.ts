@@ -3,8 +3,10 @@
  * at a time). Owns the turn lifecycle: queue broadcasts, live step/delta events,
  * event + turn persistence, periodic world saves, and token/action logging.
  */
-import { PLAYER_NAME, PROMPT_MAX_LEN } from "shared";
+import { OBSERVE_DEFAULT_RADIUS, PLAYER_NAME, PROMPT_MAX_LEN } from "shared";
 import type { QueuedTurn, ServerMessage } from "shared";
+import { asTraceBus } from "../agent/tracer.ts";
+import type { TraceBus } from "../agent/tracer.ts";
 import type {
   Config,
   EventRow,
@@ -57,6 +59,7 @@ export class Scheduler {
   private readonly send: (msg: ServerMessage) => void;
   private readonly runTurn: RunTurnFn;
   private readonly config: Config;
+  private readonly tracer: TraceBus | null;
 
   private readonly queue: QueuedTurn[] = [];
   private active: ActiveTurn | null = null;
@@ -74,6 +77,7 @@ export class Scheduler {
     this.send = deps.send;
     this.runTurn = deps.runTurn;
     this.config = deps.config;
+    this.tracer = asTraceBus(deps.tracer);
   }
 
   /** Validate and enqueue a prompt for a robot. Starts pumping when idle. */
@@ -193,6 +197,26 @@ export class Scheduler {
     this.emit({ type: "queue", items: this.getQueue() });
     this.emit({ type: "turn", phase: "started", turnId, robotId, prompt });
 
+    if (this.tracer) {
+      let initialObservation = "";
+      try {
+        initialObservation = this.world.observeText(robotId, OBSERVE_DEFAULT_RADIUS);
+      } catch {
+        initialObservation = "";
+      }
+      this.tracer.emit(turnId, "turn_start", {
+        robotId,
+        robotName,
+        robotColor: robot?.color ?? "#ff8c42",
+        prompt,
+        brain: this.config.brain,
+        model: this.config.brain === "fake" ? "scripted-demo" : this.config.model,
+        budget: this.config.actionsPerTurn,
+        turnNumber: this.turnNumber,
+        observation: initialObservation,
+      });
+    }
+
     const abort = new AbortController();
     this.activeAbort = abort;
     const startedAt = new Date();
@@ -208,10 +232,39 @@ export class Scheduler {
       try {
         // Steps of nested ask_robot turns carry the teammate's robotId.
         const stepRobotId = step.robotId ?? robotId;
-        const stepRobotName = this.world.getRobot(stepRobotId)?.name ?? stepRobotId;
+        const stepRobot = this.world.getRobot(stepRobotId);
+        const stepRobotName = stepRobot?.name ?? stepRobotId;
         const deltas = this.world.drainDeltas();
         if (deltas.length > 0) {
           this.emit({ type: "delta", rev: this.world.rev, changes: deltas });
+        }
+        if (this.tracer) {
+          this.tracer.emit(turnId, "atomic_step", {
+            robotId: stepRobotId,
+            robotName: stepRobotName,
+            robotColor: stepRobot?.color ?? "#ff8c42",
+            tool: step.tool,
+            args: step.args,
+            ok: step.ok,
+            cost: step.cost,
+            summary: step.summary,
+            ...(step.chat !== undefined ? { chat: step.chat } : {}),
+            ...(step.chatTo !== undefined ? { chatTo: step.chatTo } : {}),
+            ...(step.chatLines && step.chatLines.length > 0
+              ? {
+                  chatLines: step.chatLines.map((l) => {
+                    const lr = this.world.getRobot(l.robotId);
+                    return {
+                      robotId: l.robotId,
+                      robotName: lr?.name ?? l.robotId,
+                      robotColor: lr?.color ?? "#ff8c42",
+                      text: l.text,
+                      ...(l.to ? { to: l.to } : {}),
+                    };
+                  }),
+                }
+              : {}),
+          });
         }
         this.emit({
           type: "turn",
@@ -276,6 +329,8 @@ export class Scheduler {
           recentEvents: [...this.recentEvents],
           turnNumber,
           config: this.config,
+          tracer: this.tracer ?? undefined,
+          rootTurnId: turnId,
           signal: abort.signal,
           onThinking,
           onStep,
@@ -306,6 +361,16 @@ export class Scheduler {
         const error = typeof outcome?.error === "string" && outcome.error ? outcome.error : null;
         const endedAt = new Date();
         const ms = Math.max(0, endedAt.getTime() - startedAt.getTime());
+
+        if (this.tracer) {
+          this.tracer.emit(turnId, "turn_end", {
+            reply,
+            actionsUsed,
+            usage,
+            durationMs: ms,
+            ...(error ? { error } : {}),
+          });
+        }
 
         // Persistence: a DB error must never wedge the scheduler.
         try {
